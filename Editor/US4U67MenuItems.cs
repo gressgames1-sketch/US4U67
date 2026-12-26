@@ -7,37 +7,27 @@ namespace US4U67.Editor
 {
     public static class US4U67MenuItems
     {
-        private const string MenuRoot = "Assets/Create/Scripting/";
+        private const string MenuName = "JavaScript (UnityScript)";
 
-        [MenuItem(MenuRoot + "Empty UnityScript", priority = 81)]
-        public static void CreateEmptyUnityScript()
+        // Controls where the entry sits next to the C# options.
+        private const int MenuPriority = 81;
+
+        [MenuItem("Assets/Create/" + MenuName, priority = MenuPriority)]
+        [MenuItem("Assets/Create/Scripting/" + MenuName, priority = MenuPriority)]
+        public static void CreateUnityScript()
         {
             string template =
-@"// US4U67 Empty UnityScript (.us)
-#pragma strict
+@"#pragma strict
 
-function Run() : void {
+function Start () {
+
+}
+
+function Update () {
+
 }
 ";
-            CreateAssetFromTemplate("NewUnityScript.us", template);
-        }
-
-        [MenuItem(MenuRoot + "UnityScript Behaviour", priority = 82)]
-        public static void CreateUnityScriptBehaviour()
-        {
-            string template =
-@"// US4U67 MonoBehaviour (.us)
-#pragma strict
-
-var speed : float = 5.0;
-
-function Start() : void {
-}
-
-function Update() : void {
-}
-";
-            CreateAssetFromTemplate("NewUnityScriptBehaviour.us", template);
+            CreateAssetFromTemplate("NewBehaviourScript.js", template);
         }
 
         private static void CreateAssetFromTemplate(string defaultFileName, string content)

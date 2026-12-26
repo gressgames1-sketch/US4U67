@@ -10,7 +10,7 @@ namespace US4U67.Editor
         public override void OnInspectorGUI()
         {
             string path = AssetDatabase.GetAssetPath(target);
-            if (string.IsNullOrEmpty(path) || !path.EndsWith(".us", System.StringComparison.OrdinalIgnoreCase))
+            if (string.IsNullOrEmpty(path) || !path.EndsWith(".js", System.StringComparison.OrdinalIgnoreCase))
             {
                 base.OnInspectorGUI();
                 return;

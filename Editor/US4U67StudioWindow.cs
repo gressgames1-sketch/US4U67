@@ -226,7 +226,7 @@ namespace US4U67.Editor
 
             GUILayout.Space(6);
             GUILayout.BeginHorizontal();
-            GUILayout.Label("  PROJECT SCRIPTS (.us)", EditorStyles.miniBoldLabel);
+            GUILayout.Label("  PROJECT SCRIPTS (.js)", EditorStyles.miniBoldLabel);
             if (GUILayout.Button("+", EditorStyles.miniButton, GUILayout.Width(24)))
                 US4U67MenuItems.CreateUnityScriptBehaviour();
             GUILayout.EndHorizontal();
@@ -343,7 +343,7 @@ namespace US4U67.Editor
             {
                 string path = AssetDatabase.GUIDToAssetPath(guid);
                 if (!string.IsNullOrEmpty(path) &&
-                    path.EndsWith(".us", StringComparison.OrdinalIgnoreCase) &&
+                    path.EndsWith(".js", StringComparison.OrdinalIgnoreCase) &&
                     seen.Add(path))
                 {
                     _usFiles.Add(path);

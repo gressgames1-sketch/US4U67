@@ -62,7 +62,7 @@ namespace US4U67.Editor
             if (script == null)
             {
                 message = "The generated C# does not exist yet: " + generatedPath;
-                help = "Check the Console for USxxxx errors and reimport the .us file.";
+                help = "Check the Console for USxxxx errors and reimport the .js file.";
             }
             else if (type == null)
             {
@@ -72,7 +72,7 @@ namespace US4U67.Editor
             else
             {
                 message = "Class '" + type.Name + "' is not a MonoBehaviour.";
-                help = "Add Start(), Update() or another Unity method to the .us file.";
+                help = "Add Start(), Update() or another Unity method to the .js file.";
             }
 
             US4U67Diagnostics.LogWarning(usPath, 1, 1, "US0201", message, help);
@@ -84,7 +84,7 @@ namespace US4U67.Editor
                 return null;
 
             foreach (string path in DragAndDrop.paths)
-                if (!string.IsNullOrEmpty(path) && path.EndsWith(".us", StringComparison.OrdinalIgnoreCase))
+                if (!string.IsNullOrEmpty(path) && path.EndsWith(".js", StringComparison.OrdinalIgnoreCase))
                     return path;
 
             return null;

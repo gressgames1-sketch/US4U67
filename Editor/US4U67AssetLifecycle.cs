@@ -13,15 +13,15 @@ namespace US4U67.Editor
     {
         private static readonly Dictionary<int, Texture2D> IconCache = new Dictionary<int, Texture2D>();
 
-        private static readonly string[] GlyphU =
+        private static readonly string[] GlyphJ =
         {
-            "10001",
-            "10001",
-            "10001",
-            "10001",
-            "10001",
-            "10001",
-            "01110"
+            "00111",
+            "00010",
+            "00010",
+            "00010",
+            "00010",
+            "10010",
+            "01100"
         };
 
         private static readonly string[] GlyphS =
@@ -46,7 +46,7 @@ namespace US4U67.Editor
         private static bool OnOpenUsAsset(EntityId entityId, int line)
         {
             string path = AssetDatabase.GetAssetPath(entityId);
-            if (string.IsNullOrEmpty(path) || !path.EndsWith(".us", StringComparison.OrdinalIgnoreCase))
+            if (string.IsNullOrEmpty(path) || !path.EndsWith(".js", StringComparison.OrdinalIgnoreCase))
                 return false;
 
             US4U67StudioWindow.OpenScript(path);
@@ -61,7 +61,7 @@ namespace US4U67.Editor
         {
             foreach (string deleted in deletedAssets)
             {
-                if (deleted.EndsWith(".us", StringComparison.OrdinalIgnoreCase))
+                if (deleted.EndsWith(".js", StringComparison.OrdinalIgnoreCase))
                     DeleteGeneratedCs(deleted);
             }
 
@@ -70,13 +70,40 @@ namespace US4U67.Editor
                 string oldPath = movedFromAssetPaths[i];
                 string newPath = movedAssets[i];
 
-                if (oldPath.EndsWith(".us", StringComparison.OrdinalIgnoreCase))
+                if (!oldPath.EndsWith(".js", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                if (newPath.EndsWith(".js", StringComparison.OrdinalIgnoreCase) && US4U67Transpiler.ShouldTranspile(newPath))
+                {
+                    string from = oldPath, to = newPath;
+                    EditorApplication.delayCall += () => MoveGenerated(from, to);
+                }
+                else
                 {
                     DeleteGeneratedCs(oldPath);
-                    if (newPath.EndsWith(".us", StringComparison.OrdinalIgnoreCase) && US4U67Transpiler.ShouldTranspile(newPath))
-                        AssetDatabase.ImportAsset(newPath);
                 }
             }
+        }
+
+        private static void MoveGenerated(string oldPath, string newPath)
+        {
+            string from = US4U67Transpiler.GetGeneratedCsPath(oldPath);
+            string to = US4U67Transpiler.GetGeneratedCsPath(newPath);
+
+            if (from != to && File.Exists(from) && !File.Exists(to))
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(to));
+                AssetDatabase.Refresh();
+                string error = AssetDatabase.MoveAsset(from, to);
+                if (!string.IsNullOrEmpty(error))
+                    US4U67Diagnostics.LogWarning(newPath, 1, 1, "US0203", error, "Attach the script to the object again.");
+            }
+            else if (from != to)
+            {
+                DeleteGeneratedCs(oldPath);
+            }
+
+            AssetDatabase.ImportAsset(newPath, ImportAssetOptions.ForceUpdate);
         }
 
         private static void DeleteGeneratedCs(string usPath)
@@ -99,7 +126,7 @@ namespace US4U67.Editor
         private static void OnProjectWindowItemGUI(string guid, Rect selectionRect)
         {
             string path = AssetDatabase.GUIDToAssetPath(guid);
-            if (string.IsNullOrEmpty(path) || !path.EndsWith(".us", StringComparison.OrdinalIgnoreCase))
+            if (string.IsNullOrEmpty(path) || !path.EndsWith(".js", StringComparison.OrdinalIgnoreCase))
                 return;
 
             Rect iconRect;
@@ -139,8 +166,9 @@ namespace US4U67.Editor
             };
 
             Color transparent = new Color(0f, 0f, 0f, 0f);
-            Color yellow = new Color(1.0f, 0.85f, 0.05f, 1f);
-            Color foldDark = new Color(0.78f, 0.61f, 0.02f, 1f);
+            Color paper = new Color(1f, 1f, 1f, 1f);
+            Color letters = new Color(0.22f, 0.62f, 0.86f, 1f);
+            Color foldDark = new Color(0.80f, 0.82f, 0.85f, 1f);
             Color border = new Color(0.12f, 0.12f, 0.13f, 1f);
 
             int padX = Mathf.Max(2, bucket / 7);
@@ -177,7 +205,7 @@ namespace US4U67.Editor
                     if (distToFold <= Mathf.Max(0, borderThickness - 1))
                         isBorder = true;
 
-                    tex.SetPixel(x, y, isBorder ? border : yellow);
+                    tex.SetPixel(x, y, isBorder ? border : paper);
                 }
             }
 
@@ -213,8 +241,8 @@ namespace US4U67.Editor
             int startX = left + ((right - left) - textW) / 2;
             int startY = bottom + ((top - bottom - foldSize / 2) - textH) / 2;
 
-            DrawGlyph(tex, GlyphU, startX, startY, scale, border);
-            DrawGlyph(tex, GlyphS, startX + (glyphW + spacing) * scale, startY, scale, border);
+            DrawGlyph(tex, GlyphJ, startX, startY, scale, letters);
+            DrawGlyph(tex, GlyphS, startX + (glyphW + spacing) * scale, startY, scale, letters);
 
             tex.Apply();
             IconCache[bucket] = tex;

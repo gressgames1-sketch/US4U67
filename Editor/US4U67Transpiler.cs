@@ -6,9 +6,9 @@ using System.Text.RegularExpressions;
 
 namespace US4U67.Editor
 {
-    // UnityScript (.us) -> C# transpiler.
+    // UnityScript (.js) -> C# transpiler.
     // Works on tokens and preserves line breaks, so that "#line" makes
-    // CSxxxx errors point to the right line of the .us file.
+    // CSxxxx errors point to the right line of the .js file.
     public static class US4U67Transpiler
     {
         public static bool ShouldTranspile(string usAssetPath)
@@ -18,7 +18,7 @@ namespace US4U67.Editor
                 return false;
 
             foreach (string part in normalized.Split('/'))
-                if (part == "Editor")
+                if (part == "Editor" || part == "StreamingAssets" || part == "WebGLTemplates" || part == "node_modules")
                     return false;
 
             return true;
@@ -96,6 +96,18 @@ namespace US4U67.Editor
             private readonly List<string> usings = new List<string> { "UnityEngine", "System.Collections", "System.Collections.Generic" };
             private readonly List<string> classAttributes = new List<string>();
             private bool inCoroutine;
+            private string currentClass;    // nested class being parsed
+            private string baseType;        // from "class FileName extends X"
+            private readonly HashSet<string> declared = new HashSet<string>();
+
+            // Shortcuts removed from Component/GameObject in modern Unity.
+            private static readonly Dictionary<string, string> Shortcuts = new Dictionary<string, string>
+            {
+                { "rigidbody", "Rigidbody" }, { "rigidbody2D", "Rigidbody2D" }, { "collider", "Collider" },
+                { "collider2D", "Collider2D" }, { "renderer", "Renderer" }, { "audio", "AudioSource" },
+                { "camera", "Camera" }, { "light", "Light" }, { "animation", "Animation" },
+                { "particleSystem", "ParticleSystem" }
+            };
 
             public Job(string path, string source)
             {
@@ -138,7 +150,9 @@ namespace US4U67.Editor
                 foreach (string a in classAttributes)
                     sb.Append(a).Append('\n');
                 sb.Append("public class ").Append(className);
-                if (isBehaviour)
+                if (baseType != null)
+                    sb.Append(" : ").Append(baseType);
+                else if (isBehaviour)
                     sb.Append(" : MonoBehaviour");
                 sb.Append("\n{\n#line 1 \"").Append(path).Append("\"\n");
                 sb.Append(Emit());
@@ -147,19 +161,19 @@ namespace US4U67.Editor
                 return true;
             }
 
-            // Two .us files with the same name would create duplicate classes (CS0101).
+            // Two .js files with the same name would create duplicate classes (CS0101).
             private void CheckDuplicateName(string className)
             {
                 if (!Directory.Exists("Assets")) return;
 
-                foreach (string file in Directory.GetFiles("Assets", "*.us", SearchOption.AllDirectories))
+                foreach (string file in Directory.GetFiles("Assets", "*.js", SearchOption.AllDirectories))
                 {
                     string other = file.Replace("\\", "/");
-                    if (!string.Equals(other, path, StringComparison.OrdinalIgnoreCase) && ShouldTranspile(other) &&
+                    if (!string.Equals(other, path, StringComparison.OrdinalIgnoreCase) && other.EndsWith(".js", StringComparison.OrdinalIgnoreCase) && ShouldTranspile(other) &&
                         string.Equals(GetClassName(other), className, StringComparison.OrdinalIgnoreCase))
                     {
                         Error(new Token { Line = 1, Column = 1 }, "US0115",
-                            "Another script uses the same class name: " + other, "Rename one of the .us files.");
+                            "Another script uses the same class name: " + other, "Rename one of the .js files.");
                         return;
                     }
                 }
@@ -311,6 +325,13 @@ namespace US4U67.Editor
                 {
                     if (ComponentMembers.Contains(t[i].Source) && (i == 0 || t[i - 1].Source != "."))
                         isBehaviour = true;
+                    if ((t[i].Source == "var" || t[i].Source == "function") && t[i + 1].Kind == Kind.Id)
+                        declared.Add(t[i + 1].Source);
+                    if (t[i + 1].Source == ":")
+                        declared.Add(t[i].Source);
+                    if (Shortcuts.ContainsKey(t[i].Source) && (i == 0 || (t[i - 1].Source != "." && t[i - 1].Source != "var")) &&
+                        t[i + 1].Source == ".")
+                        isBehaviour = true;
                     if (t[i].Source != "function" || t[i + 1].Kind != Kind.Id)
                         continue;
 
@@ -429,7 +450,7 @@ namespace US4U67.Editor
                 {
                     Error(k, "US0301", "Anonymous or nested functions are not supported.", "Declare a named function at class level.");
                 }
-                else if (k.Kind == Kind.Id)
+                else if (k.Kind == Kind.Id && !Legacy(k, next, member))
                 {
                     switch (k.Source)
                     {
@@ -504,6 +525,101 @@ namespace US4U67.Editor
                     }
                 }
                 Next();
+            }
+
+            // Rewrites APIs that old projects use and modern Unity removed or renamed.
+            private bool Legacy(Token k, Token next, bool member)
+            {
+                const string scenes = "UnityEngine.SceneManagement.SceneManager";
+                string name = k.Source;
+                string component;
+
+                if (name == "Application" && !member && next.Source == ".")
+                {
+                    Token api = Peek(2);
+                    switch (api.Source)
+                    {
+                        case "LoadLevel": api.Out = "LoadScene"; break;
+                        case "LoadLevelAsync": api.Out = "LoadSceneAsync"; break;
+                        case "loadedLevelName": api.Out = "GetActiveScene().name"; break;
+                        case "loadedLevel": api.Out = "GetActiveScene().buildIndex"; break;
+                        case "LoadLevelAdditive":
+                            api.Out = "LoadScene";
+                            int close = Closing(p + 3);
+                            if (close > 0) t[close].Before = ", UnityEngine.SceneManagement.LoadSceneMode.Additive";
+                            break;
+                        default: return false;
+                    }
+                    k.Out = scenes;
+                    return false;
+                }
+
+                Token owner = member && p > 1 ? t[p - 2] : null;
+                string ownerType = owner == null ? null : TypeOf(owner.Source);
+                bool onObject = owner != null && (owner.Source == "gameObject" || owner.Source == "transform" ||
+                                                  ownerType == "GameObject" || ownerType == "Transform");
+
+                if (Shortcuts.TryGetValue(name, out component) && next.Source != ":" &&
+                    (onObject || (!member && !declared.Contains(name))))
+                {
+                    k.Out = "GetComponent<" + component + ">()";
+                    return true;
+                }
+
+                if (name == "velocity" && owner != null &&
+                    (owner.Source.StartsWith("rigidbody") && !declared.Contains(owner.Source) ||
+                     ownerType == "Rigidbody" || ownerType == "Rigidbody2D"))
+                {
+                    k.Out = "linearVelocity";
+                    return true;
+                }
+
+                if (onObject && name == "SetActiveRecursively")
+                {
+                    k.Out = "SetActive";
+                    return true;
+                }
+
+                if (onObject && name == "active")
+                {
+                    if (next.Source != "=")
+                    {
+                        k.Out = "activeSelf";
+                        return true;
+                    }
+                    int end = p + 2, depth = 0;
+                    while (t[end].Kind != Kind.End)
+                    {
+                        string x = t[end].Source;
+                        if (depth == 0 && (x == ";" || x == "}" || x == ")" || (end > p + 2 && t[end].Trivia.Contains("\n")))) break;
+                        if (x == "(" || x == "[") depth++;
+                        else if (x == ")" || x == "]") depth--;
+                        end++;
+                    }
+                    k.Out = "SetActive(";
+                    next.Out = "";
+                    next.Trivia = "";
+                    t[p + 2].Trivia = "";
+                    t[end - 1].After += ")";
+                    return true;
+                }
+
+                if (!member && !declared.Contains(name) && (name == "guiText" || name == "guiTexture"))
+                    Error(k, "US0307", "'" + name + "' was removed from Unity.", "Rebuild this UI with Canvas and UI components.");
+
+                return false;
+            }
+
+            private int Closing(int open)
+            {
+                if (t[Math.Min(open, t.Count - 1)].Source != "(") return -1;
+                int depth = 0;
+                for (int j = open; j < t.Count; j++)
+                {
+                    if (t[j].Source == "(") depth++;
+                    else if (t[j].Source == ")" && --depth == 0) return j;
+                }
+                return -1;
             }
 
             private static void Suffix(Token k)
@@ -596,12 +712,53 @@ namespace US4U67.Editor
                         Rewrite();
                     } while (depth > 0 && Cur.Kind != Kind.End);
                 }
-                else if (Is("class") || Is("interface"))
-                    Fail("US0304", "Declaring '" + Cur.Source + "' inside a .us file is not supported yet.",
-                        "Move the type to a separate .cs file.");
+                else if (Is("class")) Class(modifiersStart);
+                else if (Is("interface"))
+                    Fail("US0304", "Declaring 'interface' inside a .js file is not supported yet.",
+                        "Move the interface to a separate .cs file.");
                 else if (Is("}")) { Error(Cur, "US0003", "'}' has no matching pair.", "Remove the extra closing symbol."); Next(); }
                 else
                     Fail("US0105", "Statement outside of a function.", "Move the code into Start() or another function.");
+            }
+
+            // "class Item { ... }" becomes a serializable nested class. A class with the same
+            // name as the file is the script itself, so its wrapper is removed.
+            private void Class(int modifiersStart)
+            {
+                if (currentClass != null)
+                {
+                    Fail("US0304", "A class inside another class is not supported.", "Declare it at the top level.");
+                    return;
+                }
+                Token keyword = Next();
+                Token name = Next();
+                bool isScript = name.Source == GetClassName(path);
+                Token extends = null;
+                string parent = null;
+                if (Is("extends"))
+                {
+                    extends = Next();
+                    parent = ReadType();
+                }
+                Token open = Expect("{", "Open the class with '{'.");
+
+                if (isScript)
+                {
+                    baseType = parent;
+                    Erase(modifiersStart, p);
+                }
+                else
+                {
+                    Erase(modifiersStart, t.IndexOf(keyword));
+                    keyword.Before = "[System.Serializable] public ";
+                    if (extends != null) extends.Out = ":";
+                    currentClass = name.Source;
+                }
+
+                while (!Is("}") && Cur.Kind != Kind.End) TopLevel();
+                Token close = Expect("}", "Close the class with '}'.");
+                if (isScript) { close.Out = ""; open.Out = ""; }
+                currentClass = null;
             }
 
             private void Attribute()
@@ -799,7 +956,8 @@ namespace US4U67.Editor
                 if (modifiersStart == t.IndexOf(keyword) && !Messages.Contains(name.Source)) modifiers.Append("public ");
                 else if (modifiers.ToString() == "static ") modifiers.Insert(0, "public ");
                 Erase(modifiersStart, t.IndexOf(keyword));
-                keyword.Out = modifiers + returnType;
+                bool constructor = currentClass != null && name.Source == currentClass;
+                keyword.Out = constructor ? modifiers.ToString().TrimEnd() : modifiers + returnType;
 
                 if (!Is("{"))
                 {
@@ -919,12 +1077,15 @@ namespace US4U67.Editor
                     !Regex.IsMatch(op, @"^(=|\+=|-=|\*=|/=)$"))
                     return false;
 
-                var owner = new StringBuilder();
-                for (int j = p; j < i - 1; j++) owner.Append(t[j].Source);
                 string temp = "_us" + t[p].Line + "_" + t[p].Column;
+                int first = p;
+                while (p < i - 1) Rewrite();
 
-                t[p].Before = "{ var " + temp + " = " + owner + "; " + temp;
-                for (int j = p; j < i - 1; j++) t[j].Out = "";
+                var owner = new StringBuilder();
+                for (int j = first; j < p; j++) owner.Append(t[j].Before).Append(t[j].Out).Append(t[j].After);
+
+                for (int j = first; j < p; j++) { t[j].Out = ""; t[j].Before = ""; t[j].After = ""; }
+                t[first].Before = "{ var " + temp + " = " + owner + "; " + temp;
                 p = i + 2;
                 Expression("", true);
                 EndStatement();

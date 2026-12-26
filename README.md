@@ -1,6 +1,6 @@
 # US4U67
 
-**Experimental, basic** UnityScript (`.us`) support for Unity 6.7, through transpilation to C#.
+**Experimental, basic** UnityScript (`.js`) support for Unity 6.7, through transpilation to C#.
 Unofficial project, not affiliated with Unity Technologies.
 
 ## Install
@@ -9,23 +9,26 @@ In Unity: **Window > Package Manager > + > Install package from git URL** and pa
 If you used the old `Assets/US4U67/Editor` folder, delete that folder first. Keep `Assets/US4U67/Generated`.
 
 ## Usage
-- **Create:** `Assets > Create > Scripting > UnityScript Behaviour`
-- **Edit:** double-click a `.us` file to open US4U67 Studio. `Ctrl+S` / `Cmd+S` saves and transpiles.
-- **Attach:** drag the `.us` file onto a GameObject in the Hierarchy or Inspector.
+- **Create:** `Assets > Create > JavaScript (UnityScript)` (also under `Create > Scripting`)
+- **Edit:** double-click a `.js` file to open US4U67 Studio. `Ctrl+S` / `Cmd+S` saves and transpiles.
+- **Attach:** drag the `.js` file onto a GameObject in the Hierarchy or Inspector.
 - **Sample:** import **Dancing Cube** from the package's Samples tab, then drag it onto a cube.
 
 Generated C# is written to `Assets/US4U67/Generated`. Do not edit it.
 
 ## Supported
-Typed variables, arrays, `List.<T>`, functions, Unity messages, `if`, `for`, `for in`, `while`, `do`, `switch`, `try/catch`, `yield`, `@` attributes and `import`.
+Typed variables, arrays, `List.<T>`, functions, Unity messages, `if`, `for`, `for in`, `while`, `do`, `switch`, `try/catch`, `yield`, `@` attributes and `import`, `class` (with `extends`).
+
+Some old APIs are rewritten: `Application.LoadLevel`, `rigidbody`, `renderer`, `collider`, `audio` and similar shortcuts, `rigidbody.velocity`, `gameObject.active`.
 
 ## Limitations
-- No `eval`, JavaScript `Array`/`Function`, anonymous or nested functions, `class`/`interface` inside `.us`, or dynamic typing.
-- Removed Unity APIs (such as `Application.LoadLevel`) are not upgraded.
+- No `eval`, JavaScript `Array`/`Function`, anonymous or nested functions, `interface`, or dynamic typing.
+- Only the old APIs listed above are rewritten.
 - There is no full type analysis, so some problems show up as CSxxxx errors.
-- Two `.us` files cannot share a name.
-- Renaming or moving a `.us` file may disconnect attached components.
+- Two scripts cannot share a name.
+- Scripts attached in an old Unity project must be attached again.
+- Every `.js` file under `Assets` is treated as UnityScript, except in `Editor`, `StreamingAssets`, `WebGLTemplates` and `node_modules`.
 - If transpilation fails, the last generated C# stays active.
 
 ## Reporting issues
-Include the `.us` file, the full Console message and your Unity version.
+Include the `.js` file, the full Console message and your Unity version.
