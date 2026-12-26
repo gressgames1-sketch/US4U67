@@ -90,17 +90,19 @@ namespace US4U67.Editor
             string from = US4U67Transpiler.GetGeneratedCsPath(oldPath);
             string to = US4U67Transpiler.GetGeneratedCsPath(newPath);
 
-            if (from != to && File.Exists(from) && !File.Exists(to))
+            // Ignore case so a case-only rename never deletes the file on Windows.
+            if (!string.Equals(from, to, StringComparison.OrdinalIgnoreCase) && File.Exists(from))
             {
+                // On rename the importer may already have written a new file under the new name.
+                // Nothing references it yet, so replace it with the old one to keep the GUID.
+                if (File.Exists(to))
+                    DeleteGeneratedCs(newPath);
+
                 Directory.CreateDirectory(Path.GetDirectoryName(to));
                 AssetDatabase.Refresh();
                 string error = AssetDatabase.MoveAsset(from, to);
                 if (!string.IsNullOrEmpty(error))
                     US4U67Diagnostics.LogWarning(newPath, 1, 1, "US0203", error, "Attach the script to the object again.");
-            }
-            else if (from != to)
-            {
-                DeleteGeneratedCs(oldPath);
             }
 
             AssetDatabase.ImportAsset(newPath, ImportAssetOptions.ForceUpdate);

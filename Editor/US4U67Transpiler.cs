@@ -154,7 +154,11 @@ namespace US4U67.Editor
                     sb.Append(" : ").Append(baseType);
                 else if (isBehaviour)
                     sb.Append(" : MonoBehaviour");
-                sb.Append("\n{\n#line 1 \"").Append(path).Append("\"\n");
+                sb.Append("\n{\n#line 1 \"");
+                // #line paths are relative to the generated file's folder, so climb back to the project root.
+                for (int up = GetGeneratedCsPath(path).Split('/').Length - 1; up > 0; up--)
+                    sb.Append("../");
+                sb.Append(path).Append("\"\n");
                 sb.Append(Emit());
                 sb.Append("\n#line default\n}\n");
                 code = sb.ToString();

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2
+- Fix renaming a script disconnecting attached components.
+- Fix wrong script path in Console messages.
+
 ## 0.2.1
 - Fix compile error in US4U67 Studio that hid the Create menu entries.
 
