@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.2.1
+- Fix compile error in US4U67 Studio that hid the Create menu entries.
+
 ## 0.2.0
 - **Breaking:** scripts are now `.js`; `.us` is no longer read. Rename beta files to `.js`.
 - New "JavaScript (UnityScript)" menu entry and new icon.

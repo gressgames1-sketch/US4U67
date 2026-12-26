@@ -228,7 +228,7 @@ namespace US4U67.Editor
             GUILayout.BeginHorizontal();
             GUILayout.Label("  PROJECT SCRIPTS (.js)", EditorStyles.miniBoldLabel);
             if (GUILayout.Button("+", EditorStyles.miniButton, GUILayout.Width(24)))
-                US4U67MenuItems.CreateUnityScriptBehaviour();
+                US4U67MenuItems.CreateUnityScript();
             GUILayout.EndHorizontal();
 
             _searchFilter = EditorGUILayout.TextField(_searchFilter, EditorStyles.toolbarSearchField);
