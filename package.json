@@ -1,0 +1,24 @@
+{
+  "name": "com.us4u67.unityscript",
+  "version": "0.1.0",
+  "displayName": "US4U67 - UnityScript Support",
+  "description": "Experimental, basic UnityScript (.us) support for Unity 6.7 through transpilation to C#.",
+  "unity": "6000.7",
+  "keywords": [
+    "unityscript",
+    "transpiler",
+    "legacy",
+    "editor"
+  ],
+  "license": "MIT",
+  "samples": [
+    {
+      "displayName": "Dancing Cube",
+      "description": "A cube that spins, pulses and changes color.",
+      "path": "Samples~/DancingCube"
+    }
+  ],
+  "author": {
+    "name": "GressGames"
+  }
+}

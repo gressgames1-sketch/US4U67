@@ -1,0 +1,9 @@
+{
+  "name": "US4U67.Editor",
+  "rootNamespace": "US4U67.Editor",
+  "references": [],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "autoReferenced": true
+}

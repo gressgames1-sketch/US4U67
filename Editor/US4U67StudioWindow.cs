@@ -1,0 +1,478 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using UnityEditor;
+using UnityEngine;
+using Unity.Scripting.LifecycleManagement;
+
+namespace US4U67.Editor
+{
+    [NoAutoStaticsCleanup]
+    public class US4U67StudioWindow : EditorWindow
+    {
+        [SerializeField] private string _activeUsPath;
+        [SerializeField] private string _editorBuffer = "";
+        [SerializeField] private string _savedSnapshot = "";
+        private string _generatedPreview = "";
+        private string _statusMessage = "Ready";
+        private MessageType _statusType = MessageType.Info;
+
+        private string _searchFilter = "";
+        private Vector2 _sidebarScroll;
+        private Vector2 _codeScroll;
+        private Vector2 _bottomScroll;
+        private int _bottomTab; // 0 = Diagnostics, 1 = Generated C#
+        private readonly List<string> _usFiles = new List<string>();
+        private readonly List<string> _diagnostics = new List<string>();
+
+        // Palette inspired by classic MonoDevelop-Unity
+        private static readonly Color BgWindow = new Color(0.16f, 0.17f, 0.19f, 1f);
+        private static readonly Color BgToolbar = new Color(0.13f, 0.14f, 0.16f, 1f);
+        private static readonly Color BgSidebar = new Color(0.14f, 0.15f, 0.17f, 1f);
+        private static readonly Color BgGutter = new Color(0.12f, 0.13f, 0.15f, 1f);
+        private static readonly Color BgEditor = new Color(0.10f, 0.11f, 0.12f, 1f);
+        private static readonly Color BgActiveItem = new Color(0.24f, 0.36f, 0.52f, 1f);
+        private static readonly Color AccentGold = new Color(1.0f, 0.85f, 0.05f, 1f);
+        private static readonly Color TextMuted = new Color(0.62f, 0.65f, 0.70f, 1f);
+
+        private GUIStyle _codeStyle;
+        private GUIStyle _gutterStyle;
+        private GUIStyle _headerStyle;
+        private GUIStyle _tabStyle;
+        private GUIStyle _tabActiveStyle;
+
+        [MenuItem("Window/US4U67/Script Studio")]
+        public static void OpenWindow()
+        {
+            var win = GetWindow<US4U67StudioWindow>("US4U67 Studio");
+            win.minSize = new Vector2(820, 500);
+            win.Show();
+        }
+
+        public static void OpenScript(string usAssetPath)
+        {
+            var win = GetWindow<US4U67StudioWindow>("US4U67 Studio");
+            win.minSize = new Vector2(820, 500);
+            win.RefreshFileList();
+            win.TryOpen(usAssetPath);
+            win.Show();
+            win.Focus();
+        }
+
+        private void OnEnable()
+        {
+            titleContent = new GUIContent("US4U67 Studio", US4U67AssetLifecycle.GetOrCreatePaperIcon(32));
+            RefreshFileList();
+
+            saveChangesMessage = "US4U67 Studio has unsaved changes. Save before closing?";
+
+            // After a recompile, keep unsaved text.
+            if (_editorBuffer != _savedSnapshot)
+                return;
+
+            if (!string.IsNullOrEmpty(_activeUsPath) && File.Exists(_activeUsPath))
+                LoadScript(_activeUsPath);
+            else if (_usFiles.Count > 0)
+                LoadScript(_usFiles[0]);
+        }
+
+        // Ask what to do with unsaved text before switching files.
+        private void TryOpen(string path)
+        {
+            if (path == _activeUsPath && _editorBuffer != _savedSnapshot)
+                return;
+
+            if (_editorBuffer != _savedSnapshot)
+            {
+                int choice = EditorUtility.DisplayDialogComplex(
+                    "US4U67 Studio",
+                    "Save changes to " + Path.GetFileName(_activeUsPath) + "?",
+                    "Save", "Cancel", "Discard");
+                if (choice == 1)
+                    return;
+                if (choice == 0)
+                    SaveAndTranspile();
+            }
+
+            GUI.FocusControl(null);
+            LoadScript(path);
+            hasUnsavedChanges = false;
+            Repaint();
+        }
+
+        public override void SaveChanges()
+        {
+            SaveAndTranspile();
+            base.SaveChanges();
+        }
+
+        public override void DiscardChanges()
+        {
+            _editorBuffer = _savedSnapshot;
+            base.DiscardChanges();
+        }
+
+        private void EnsureStyles()
+        {
+            if (_codeStyle != null)
+                return;
+
+            _codeStyle = new GUIStyle(EditorStyles.textArea)
+            {
+                font = EditorStyles.standardFont,
+                fontSize = 13,
+                wordWrap = false,
+                richText = false,
+                padding = new RectOffset(8, 8, 6, 6)
+            };
+            _codeStyle.normal.textColor = new Color(0.92f, 0.93f, 0.95f, 1f);
+            _codeStyle.focused.textColor = _codeStyle.normal.textColor;
+
+            _gutterStyle = new GUIStyle(EditorStyles.label)
+            {
+                fontSize = 12,
+                alignment = TextAnchor.UpperRight,
+                padding = new RectOffset(4, 6, 6, 6)
+            };
+            _gutterStyle.normal.textColor = TextMuted;
+
+            _headerStyle = new GUIStyle(EditorStyles.boldLabel)
+            {
+                fontSize = 12
+            };
+            _headerStyle.normal.textColor = AccentGold;
+
+            _tabStyle = new GUIStyle(EditorStyles.toolbarButton)
+            {
+                fixedHeight = 22
+            };
+
+            _tabActiveStyle = new GUIStyle(EditorStyles.toolbarButton)
+            {
+                fixedHeight = 22,
+                fontStyle = FontStyle.Bold
+            };
+        }
+
+        private void OnGUI()
+        {
+            EnsureStyles();
+
+            // Dark MonoDevelop-style background
+            EditorGUI.DrawRect(new Rect(0, 0, position.width, position.height), BgWindow);
+
+            HandleShortcuts();
+            DrawToolbar();
+
+            GUILayout.BeginHorizontal(GUILayout.ExpandHeight(true));
+            DrawSidebar();
+            DrawMainPane();
+            GUILayout.EndHorizontal();
+
+            DrawStatusBar();
+            hasUnsavedChanges = _editorBuffer != _savedSnapshot;
+        }
+
+        private void HandleShortcuts()
+        {
+            Event evt = Event.current;
+            if (evt != null && evt.type == EventType.KeyDown && (evt.control || evt.command) && evt.keyCode == KeyCode.S)
+            {
+                SaveAndTranspile();
+                evt.Use();
+            }
+        }
+
+        private void DrawToolbar()
+        {
+            Rect bar = EditorGUILayout.BeginHorizontal(EditorStyles.toolbar, GUILayout.Height(28));
+            EditorGUI.DrawRect(bar, BgToolbar);
+
+            Texture2D icon = US4U67AssetLifecycle.GetOrCreatePaperIcon(32);
+            GUILayout.Label(icon, GUILayout.Width(18), GUILayout.Height(18));
+            GUILayout.Label("US4U67 Studio", _headerStyle, GUILayout.Width(105));
+
+            bool isDirty = _editorBuffer != _savedSnapshot;
+            string fileLabel = string.IsNullOrEmpty(_activeUsPath)
+                ? "No script selected"
+                : Path.GetFileName(_activeUsPath) + (isDirty ? " *" : "");
+
+            GUILayout.Label(fileLabel, EditorStyles.toolbarButton, GUILayout.MinWidth(160));
+            GUILayout.FlexibleSpace();
+
+            GUI.enabled = !string.IsNullOrEmpty(_activeUsPath);
+            if (GUILayout.Button("Save & Build (Ctrl+S)", EditorStyles.toolbarButton, GUILayout.Width(140)))
+                SaveAndTranspile();
+
+            if (GUILayout.Button("Attach to Selected", EditorStyles.toolbarButton, GUILayout.Width(120)))
+                AttachToSelectedGameObject();
+
+            if (GUILayout.Button("Open .g.cs", EditorStyles.toolbarButton, GUILayout.Width(80)))
+                PingGeneratedCs();
+
+            GUI.enabled = true;
+
+            if (GUILayout.Button("Refresh", EditorStyles.toolbarButton, GUILayout.Width(65)))
+                RefreshFileList();
+
+            EditorGUILayout.EndHorizontal();
+        }
+
+        private void DrawSidebar()
+        {
+            Rect sideRect = EditorGUILayout.BeginVertical(GUILayout.Width(215), GUILayout.ExpandHeight(true));
+            EditorGUI.DrawRect(sideRect, BgSidebar);
+
+            GUILayout.Space(6);
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("  PROJECT SCRIPTS (.us)", EditorStyles.miniBoldLabel);
+            if (GUILayout.Button("+", EditorStyles.miniButton, GUILayout.Width(24)))
+                US4U67MenuItems.CreateUnityScriptBehaviour();
+            GUILayout.EndHorizontal();
+
+            _searchFilter = EditorGUILayout.TextField(_searchFilter, EditorStyles.toolbarSearchField);
+            GUILayout.Space(4);
+
+            _sidebarScroll = GUILayout.BeginScrollView(_sidebarScroll);
+            foreach (string path in _usFiles)
+            {
+                string fileName = Path.GetFileName(path);
+                if (!string.IsNullOrEmpty(_searchFilter) &&
+                    fileName.IndexOf(_searchFilter, StringComparison.OrdinalIgnoreCase) < 0)
+                    continue;
+
+                bool isActive = path == _activeUsPath;
+                Rect row = GUILayoutUtility.GetRect(190, 24, GUILayout.ExpandWidth(true));
+                if (isActive)
+                    EditorGUI.DrawRect(row, BgActiveItem);
+
+                if (Event.current.type == EventType.MouseDown && row.Contains(Event.current.mousePosition))
+                {
+                    string clicked = path;
+                    EditorApplication.delayCall += () => TryOpen(clicked);
+                    Event.current.Use();
+                }
+
+                Rect iconRect = new Rect(row.x + 6, row.y + 4, 16, 16);
+                GUI.DrawTexture(iconRect, US4U67AssetLifecycle.GetOrCreatePaperIcon(32), ScaleMode.ScaleToFit, true);
+
+                Rect labelRect = new Rect(row.x + 26, row.y + 4, row.width - 30, 16);
+                GUI.Label(labelRect, fileName, EditorStyles.label);
+            }
+            GUILayout.EndScrollView();
+
+            EditorGUILayout.EndVertical();
+        }
+
+        private void DrawMainPane()
+        {
+            EditorGUILayout.BeginVertical(GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
+
+            // Code area with line numbers (MonoDevelop style)
+            Rect codeAreaRect = EditorGUILayout.BeginHorizontal(GUILayout.ExpandHeight(true));
+            EditorGUI.DrawRect(codeAreaRect, BgEditor);
+
+            _codeScroll = GUILayout.BeginScrollView(_codeScroll, GUILayout.ExpandHeight(true));
+            GUILayout.BeginHorizontal();
+
+            string lineNumbers = BuildLineNumbers(_editorBuffer);
+            Rect gutterRect = GUILayoutUtility.GetRect(new GUIContent(lineNumbers), _gutterStyle, GUILayout.Width(44), GUILayout.ExpandHeight(true));
+            EditorGUI.DrawRect(gutterRect, BgGutter);
+            GUI.Label(gutterRect, lineNumbers, _gutterStyle);
+
+            GUI.enabled = !string.IsNullOrEmpty(_activeUsPath);
+            _editorBuffer = EditorGUILayout.TextArea(_editorBuffer, _codeStyle, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
+            GUI.enabled = true;
+
+            GUILayout.EndHorizontal();
+            GUILayout.EndScrollView();
+            EditorGUILayout.EndHorizontal();
+
+            // Bottom tabs: Diagnostics / Generated C#
+            EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
+            if (GUILayout.Button($"Diagnostics ({_diagnostics.Count})", _bottomTab == 0 ? _tabActiveStyle : _tabStyle, GUILayout.Width(130)))
+                _bottomTab = 0;
+            if (GUILayout.Button("Generated C# (.g.cs)", _bottomTab == 1 ? _tabActiveStyle : _tabStyle, GUILayout.Width(150)))
+                _bottomTab = 1;
+            GUILayout.FlexibleSpace();
+            EditorGUILayout.EndHorizontal();
+
+            _bottomScroll = GUILayout.BeginScrollView(_bottomScroll, GUILayout.Height(140));
+            if (_bottomTab == 0)
+            {
+                if (_diagnostics.Count == 0)
+                {
+                    EditorGUILayout.LabelField("No US4U67 diagnostics. Script looks clean.", EditorStyles.miniLabel);
+                }
+                else
+                {
+                    foreach (string diag in _diagnostics)
+                        EditorGUILayout.LabelField(diag, EditorStyles.wordWrappedMiniLabel);
+                }
+            }
+            else
+            {
+                GUI.enabled = false;
+                EditorGUILayout.TextArea(_generatedPreview, _codeStyle, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
+                GUI.enabled = true;
+            }
+            GUILayout.EndScrollView();
+
+            EditorGUILayout.EndVertical();
+        }
+
+        private void DrawStatusBar()
+        {
+            Rect statusRect = EditorGUILayout.BeginHorizontal(EditorStyles.toolbar, GUILayout.Height(22));
+            EditorGUI.DrawRect(statusRect, BgToolbar);
+            GUILayout.Label($"  {_statusMessage}", EditorStyles.miniLabel);
+            GUILayout.FlexibleSpace();
+            if (!string.IsNullOrEmpty(_activeUsPath))
+                GUILayout.Label(_activeUsPath, EditorStyles.miniLabel);
+            EditorGUILayout.EndHorizontal();
+        }
+
+        private void RefreshFileList()
+        {
+            _usFiles.Clear();
+            string[] guids = AssetDatabase.FindAssets("", new[] { "Assets" });
+            var seen = new HashSet<string>();
+
+            foreach (string guid in guids)
+            {
+                string path = AssetDatabase.GUIDToAssetPath(guid);
+                if (!string.IsNullOrEmpty(path) &&
+                    path.EndsWith(".us", StringComparison.OrdinalIgnoreCase) &&
+                    seen.Add(path))
+                {
+                    _usFiles.Add(path);
+                }
+            }
+            _usFiles.Sort(StringComparer.OrdinalIgnoreCase);
+        }
+
+        private void LoadScript(string usAssetPath)
+        {
+            if (string.IsNullOrEmpty(usAssetPath) || !File.Exists(usAssetPath))
+                return;
+
+            _activeUsPath = usAssetPath.Replace("\\", "/");
+            _editorBuffer = File.ReadAllText(_activeUsPath, Encoding.UTF8);
+            _savedSnapshot = _editorBuffer;
+            _diagnostics.Clear();
+
+            string generatedPath = US4U67Transpiler.GetGeneratedCsPath(_activeUsPath);
+            _generatedPreview = File.Exists(generatedPath)
+                ? File.ReadAllText(generatedPath, Encoding.UTF8)
+                : "// Generated C# bridge not created yet. Click 'Save & Build (Ctrl+S)'.";
+
+            _statusMessage = $"Loaded {Path.GetFileName(_activeUsPath)}";
+            _statusType = MessageType.Info;
+        }
+
+        private void SaveAndTranspile()
+        {
+            if (string.IsNullOrEmpty(_activeUsPath))
+                return;
+
+            _diagnostics.Clear();
+            File.WriteAllText(_activeUsPath, _editorBuffer, new UTF8Encoding(false));
+            _savedSnapshot = _editorBuffer;
+
+            var messages = new List<string>();
+            bool ok;
+            string generatedCs;
+            US4U67Diagnostics.Capture = messages;
+            try
+            {
+                ok = US4U67Transpiler.TryTranspileToCSharp(_activeUsPath, _editorBuffer, out generatedCs);
+            }
+            finally
+            {
+                US4U67Diagnostics.Capture = null;
+            }
+            _diagnostics.AddRange(messages);
+            hasUnsavedChanges = false;
+
+            if (ok)
+            {
+                _generatedPreview = generatedCs;
+                AssetDatabase.ImportAsset(_activeUsPath, ImportAssetOptions.Default);
+                _diagnostics.Add($"[OK] Transpiled {Path.GetFileName(_activeUsPath)} -> {US4U67Transpiler.GetGeneratedCsPath(_activeUsPath)}");
+                _statusMessage = "Saved & transpiled successfully.";
+                _statusType = MessageType.Info;
+            }
+            else
+            {
+                if (File.Exists(US4U67Transpiler.GetGeneratedCsPath(_activeUsPath)))
+                    _diagnostics.Insert(0, "[NOTE] The file was saved, but the game still uses the last version that transpiled.");
+                AssetDatabase.ImportAsset(_activeUsPath, ImportAssetOptions.Default);
+                _statusMessage = "Transpilation error — see Diagnostics / Console.";
+                _statusType = MessageType.Error;
+                _bottomTab = 0;
+            }
+
+            Repaint();
+        }
+
+        private void AttachToSelectedGameObject()
+        {
+            if (string.IsNullOrEmpty(_activeUsPath))
+                return;
+
+            GameObject go = Selection.activeGameObject;
+            if (go == null)
+            {
+                _statusMessage = "Select a GameObject in the Hierarchy first.";
+                return;
+            }
+
+            string generatedPath = US4U67Transpiler.GetGeneratedCsPath(_activeUsPath);
+            MonoScript script = AssetDatabase.LoadAssetAtPath<MonoScript>(generatedPath);
+            Type type = script != null ? script.GetClass() : null;
+
+            if (type != null && typeof(Component).IsAssignableFrom(type))
+            {
+                Undo.AddComponent(go, type);
+                _statusMessage = $"Attached {type.Name} to {go.name}.";
+            }
+            else
+            {
+                _statusMessage = "Component not compiled yet. Save & wait for Unity compile.";
+            }
+        }
+
+        private void PingGeneratedCs()
+        {
+            if (string.IsNullOrEmpty(_activeUsPath))
+                return;
+
+            string generatedPath = US4U67Transpiler.GetGeneratedCsPath(_activeUsPath);
+            var asset = AssetDatabase.LoadMainAssetAtPath(generatedPath);
+            if (asset != null)
+            {
+                EditorGUIUtility.PingObject(asset);
+                Selection.activeObject = asset;
+            }
+        }
+
+        private static string BuildLineNumbers(string text)
+        {
+            int count = 1;
+            if (!string.IsNullOrEmpty(text))
+            {
+                for (int i = 0; i < text.Length; i++)
+                {
+                    if (text[i] == '\n')
+                        count++;
+                }
+            }
+
+            var sb = new StringBuilder(count * 4);
+            for (int i = 1; i <= count; i++)
+                sb.AppendLine(i.ToString());
+            return sb.ToString();
+        }
+    }
+}
