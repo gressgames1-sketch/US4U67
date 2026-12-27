@@ -42,6 +42,8 @@ namespace US4U67.Editor
         private string _colorSource;
         private string _colorText = "";
         private int _cursor;
+        private int _selection;
+        [SerializeField] private bool _useColors = true;
         private GUIStyle _gutterStyle;
         private GUIStyle _headerStyle;
         private GUIStyle _tabStyle;
@@ -261,6 +263,8 @@ namespace US4U67.Editor
 
             GUI.enabled = true;
 
+            _useColors = GUILayout.Toggle(_useColors, "Colors", EditorStyles.toolbarButton, GUILayout.Width(55));
+
             if (GUILayout.Button(Iconed("Refresh", "Refresh"), EditorStyles.toolbarButton, GUILayout.Width(80)))
                 RefreshFileList();
 
@@ -375,7 +379,7 @@ namespace US4U67.Editor
         private void DrawCodeEditor()
         {
             // Very large files are shown without colors.
-            bool colored = _editorBuffer.Length < 12000;
+            bool colored = _useColors && _editorBuffer.Length < 12000;
             Color caret = GUI.skin.settings.cursorColor;
             Color selection = GUI.skin.settings.selectionColor;
             GUI.skin.settings.cursorColor = Color.white;
@@ -389,7 +393,10 @@ namespace US4U67.Editor
 
             TextEditor editor = CodeTextEditor();
             if (editor != null)
+            {
                 _cursor = editor.cursorIndex;
+                _selection = editor.selectIndex;
+            }
 
             if (colored && Event.current.type == EventType.Repaint)
             {
@@ -398,8 +405,47 @@ namespace US4U67.Editor
                     _colorSource = _editorBuffer;
                     _colorText = US4U67Highlighter.Colorize(_editorBuffer);
                 }
-                GUI.Label(GUILayoutUtility.GetLastRect(), _colorText, _colorStyle);
+                Rect area = GUILayoutUtility.GetLastRect();
+                GUI.Label(area, _colorText, _colorStyle);
+                if (editor != null)
+                    DrawCaretAndSelection(area);
             }
+        }
+
+        // With invisible text Unity also hides its own cursor and selection, so we draw them.
+        private void DrawCaretAndSelection(Rect area)
+        {
+            var content = new GUIContent(_editorBuffer);
+            int from = Mathf.Clamp(Mathf.Min(_cursor, _selection), 0, _editorBuffer.Length);
+            int to = Mathf.Clamp(Mathf.Max(_cursor, _selection), 0, _editorBuffer.Length);
+            float height = _codeStyle.lineHeight;
+            Color highlight = new Color(0.25f, 0.55f, 1f, 0.35f);
+
+            int start = from;
+            while (start < to)
+            {
+                int end = _editorBuffer.IndexOf('\n', start);
+                if (end < 0 || end > to)
+                    end = to;
+
+                Vector2 a = _codeStyle.GetCursorPixelPosition(area, content, start);
+                Vector2 b = _codeStyle.GetCursorPixelPosition(area, content, end);
+                EditorGUI.DrawRect(new Rect(a.x, a.y, Mathf.Max(4f, b.x - a.x), height), highlight);
+                start = end + 1;
+            }
+
+            if (EditorApplication.timeSinceStartup % 1.0 < 0.6)
+            {
+                int index = Mathf.Clamp(_cursor, 0, _editorBuffer.Length);
+                Vector2 caret = _codeStyle.GetCursorPixelPosition(area, content, index);
+                EditorGUI.DrawRect(new Rect(caret.x, caret.y, 2f, height), Color.white);
+            }
+        }
+
+        // Keeps the cursor blinking.
+        private void OnInspectorUpdate()
+        {
+            Repaint();
         }
 
         private TextEditor CodeTextEditor()

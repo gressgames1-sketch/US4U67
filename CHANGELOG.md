@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.4.2
+- Draw the Studio cursor and selection so they stay visible; add a "Colors" toggle.
+
 ## 0.4.1
 - Fix invisible cursor and text selection in US4U67 Studio.
 
