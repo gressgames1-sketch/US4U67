@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+- Syntax colors and word suggestions in US4U67 Studio.
+- Object literals `{ a: 1 }` become `Hashtable`.
+- Automatic float-to-int and `Array` element conversion in assignments.
+- `Random.RandomRange` and `Application.CaptureScreenshot` are rewritten.
+
 ## 0.3.0
 - JavaScript `Array`, anonymous functions, `interface` / `implements`.
 - Classes and enums are visible to other scripts; coroutines can be started on another script.

@@ -37,6 +37,11 @@ namespace US4U67.Editor
         private static readonly Color TextMuted = new Color(0.62f, 0.65f, 0.70f, 1f);
 
         private GUIStyle _codeStyle;
+        private GUIStyle _inputStyle;
+        private GUIStyle _colorStyle;
+        private string _colorSource;
+        private string _colorText = "";
+        private int _cursor;
         private GUIStyle _gutterStyle;
         private GUIStyle _headerStyle;
         private GUIStyle _tabStyle;
@@ -147,6 +152,18 @@ namespace US4U67.Editor
             };
             _codeStyle.normal.textColor = new Color(0.92f, 0.93f, 0.95f, 1f);
             _codeStyle.focused.textColor = _codeStyle.normal.textColor;
+
+            // The typed text is invisible; the colored copy is drawn on top of it.
+            _inputStyle = new GUIStyle(_codeStyle);
+            Color hidden = new Color(0f, 0f, 0f, 0f);
+            _inputStyle.normal.textColor = hidden;
+            _inputStyle.focused.textColor = hidden;
+            _inputStyle.hover.textColor = hidden;
+            _inputStyle.active.textColor = hidden;
+
+            _colorStyle = new GUIStyle(_codeStyle) { richText = true };
+            _colorStyle.normal.background = null;
+            _colorStyle.hover.textColor = _codeStyle.normal.textColor;
 
             _gutterStyle = new GUIStyle(EditorStyles.label)
             {
@@ -303,12 +320,14 @@ namespace US4U67.Editor
             GUI.Label(gutterRect, lineNumbers, _gutterStyle);
 
             GUI.enabled = !string.IsNullOrEmpty(_activeUsPath);
-            _editorBuffer = EditorGUILayout.TextArea(_editorBuffer, _codeStyle, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
+            DrawCodeEditor();
             GUI.enabled = true;
 
             GUILayout.EndHorizontal();
             GUILayout.EndScrollView();
             EditorGUILayout.EndHorizontal();
+
+            DrawSuggestions();
 
             // Bottom tabs: Diagnostics / Generated C#
             EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
@@ -341,6 +360,73 @@ namespace US4U67.Editor
             GUILayout.EndScrollView();
 
             EditorGUILayout.EndVertical();
+        }
+
+        private void DrawCodeEditor()
+        {
+            // Very large files are shown without colors.
+            bool colored = _editorBuffer.Length < 12000;
+            Color caret = GUI.skin.settings.cursorColor;
+            GUI.skin.settings.cursorColor = _codeStyle.normal.textColor;
+
+            GUI.SetNextControlName("us4u67code");
+            _editorBuffer = GUILayout.TextArea(_editorBuffer, colored ? _inputStyle : _codeStyle,
+                GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
+            GUI.skin.settings.cursorColor = caret;
+
+            TextEditor editor = CodeTextEditor();
+            if (editor != null)
+                _cursor = editor.cursorIndex;
+
+            if (colored && Event.current.type == EventType.Repaint)
+            {
+                if (_colorSource != _editorBuffer)
+                {
+                    _colorSource = _editorBuffer;
+                    _colorText = US4U67Highlighter.Colorize(_editorBuffer);
+                }
+                GUI.Label(GUILayoutUtility.GetLastRect(), _colorText, _colorStyle);
+            }
+        }
+
+        private TextEditor CodeTextEditor()
+        {
+            if (GUI.GetNameOfFocusedControl() != "us4u67code")
+                return null;
+            return (TextEditor)GUIUtility.GetStateObject(typeof(TextEditor), GUIUtility.keyboardControl);
+        }
+
+        private void DrawSuggestions()
+        {
+            string prefix = US4U67Highlighter.WordBefore(_editorBuffer, _cursor);
+            List<string> words = US4U67Highlighter.Suggest(_editorBuffer, prefix);
+
+            EditorGUILayout.BeginHorizontal(GUILayout.Height(20));
+            GUILayout.Label(words.Count > 0 ? "Suggestions:" : " ", EditorStyles.miniLabel, GUILayout.Width(80));
+            foreach (string word in words)
+                if (GUILayout.Button(word, EditorStyles.miniButton, GUILayout.ExpandWidth(false)))
+                    Complete(prefix, word);
+            GUILayout.FlexibleSpace();
+            EditorGUILayout.EndHorizontal();
+        }
+
+        private void Complete(string prefix, string word)
+        {
+            int start = _cursor - prefix.Length;
+            if (start < 0 || _cursor > _editorBuffer.Length)
+                return;
+
+            _editorBuffer = _editorBuffer.Substring(0, start) + word + _editorBuffer.Substring(_cursor);
+            _cursor = start + word.Length;
+
+            TextEditor editor = CodeTextEditor();
+            if (editor != null)
+            {
+                editor.text = _editorBuffer;
+                editor.cursorIndex = _cursor;
+                editor.selectIndex = _cursor;
+            }
+            GUIUtility.ExitGUI();
         }
 
         private void DrawStatusBar()

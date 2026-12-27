@@ -1,6 +1,6 @@
 {
   "name": "com.us4u67.unityscript",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "displayName": "US4U67 - UnityScript Support",
   "description": "Experimental, basic UnityScript (.js) support for Unity 6.7 through transpilation to C#.",
   "unity": "6000.7",

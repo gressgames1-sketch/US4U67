@@ -8,7 +8,7 @@ using Unity.Scripting.LifecycleManagement;
 
 namespace US4U67.Editor
 {
-    [ScriptedImporter(5, "js")]
+    [ScriptedImporter(6, "js")]
     [NoAutoStaticsCleanup]
     public class US4U67Importer : ScriptedImporter
     {

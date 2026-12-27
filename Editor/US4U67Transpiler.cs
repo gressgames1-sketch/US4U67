@@ -594,6 +594,9 @@ namespace US4U67.Editor
                             int close = Closing(p + 3);
                             if (close > 0) t[close].Before = ", UnityEngine.SceneManagement.LoadSceneMode.Additive";
                             break;
+                        case "CaptureScreenshot":
+                            k.Out = "UnityEngine.ScreenCapture";
+                            return false;
                         default: return false;
                     }
                     k.Out = scenes;
@@ -620,6 +623,9 @@ namespace US4U67.Editor
                     }
                     return false;
                 }
+
+                if (name == "Random" && !member && next.Source == "." && Peek(2).Source == "RandomRange")
+                    Peek(2).Out = "Range";
 
                 if (name == "FindChild" && member)
                 {
@@ -744,6 +750,61 @@ namespace US4U67.Editor
                 inCoroutine = false;
                 Block();
                 inCoroutine = wasCoroutine;
+            }
+
+            // {a: 1, "b": 2}  ->  new Hashtable { {"a", 1}, {"b", 2} }
+            private void HashtableLiteral()
+            {
+                Cur.Out = "new Hashtable {";
+                Next();
+                while (!Is("}") && Cur.Kind != Kind.End)
+                {
+                    Token key = Next();
+                    key.Before = "{ ";
+                    if (key.Kind == Kind.Id) key.Out = "\"" + key.Source + "\"";
+                    Expect(":", "Use { name: value }.").Out = ",";
+                    int start = p;
+                    Expression(" , ", false);
+                    if (p == start) { Error(Cur, "US0117", "Value expected in object literal.", "Use { name: value }."); throw new Abort(); }
+                    t[p - 1].After += " }";
+                    if (!Accept(",")) break;
+                }
+                Expect("}", "Close the literal with '}'.");
+            }
+
+            // UnityScript converted values implicitly; C# needs it written out.
+            private void Coerce(string type, int from, int to)
+            {
+                if (type == null || to <= from) return;
+                Token first = t[from];
+                string open = null;
+
+                bool element = TypeOf(first.Source) == "US4U67.Runtime.UnityScriptArray" &&
+                    (t[from + 1].Source == "[" && t[to - 1].Source == "]" ||
+                     to == from + 5 && (t[from + 2].Source == "Pop" || t[from + 2].Source == "pop" ||
+                                        t[from + 2].Source == "Shift" || t[from + 2].Source == "shift"));
+                if (element)
+                {
+                    open = type == "int" ? "System.Convert.ToInt32(" : type == "float" ? "System.Convert.ToSingle("
+                        : type == "bool" ? "System.Convert.ToBoolean(" : type == "string" ? "System.Convert.ToString("
+                        : "(" + type + ")(";
+                }
+                else if (type == "int")
+                {
+                    for (int i = from; i < to; i++)
+                    {
+                        Token k = t[i];
+                        if (k.Kind == Kind.String) return;
+                        if (k.Kind == Kind.Number && k.Out.EndsWith("f") && !k.Source.StartsWith("0x") ||
+                            k.Source == "Time" || k.Source == "Floor" || k.Source == "Ceil" || k.Source == "Round" ||
+                            k.Source == "Sqrt" || TypeOf(k.Source) == "float")
+                            open = "(int)(";
+                    }
+                }
+
+                if (open == null) return;
+                first.Before = open + first.Before;
+                t[to - 1].After += ")";
             }
 
             // Delegate type for the anonymous function starting at the current token.
@@ -1014,8 +1075,15 @@ namespace US4U67.Editor
                             }
                         }
 
+                        if (Is("{") && (type == null || type == "Hashtable"))
+                        {
+                            type = "Hashtable";
+                            HashtableLiteral();
+                        }
+
                         int valueStart = p;
                         Expression(" , ", true);
+                        Coerce(type, valueStart, p);
                         if (type == "double" || type == "decimal")
                             for (int i = valueStart; i < p; i++)
                                 if (t[i].Kind == Kind.Number) t[i].Out = t[i].Source + (type == "decimal" ? "m" : "");
@@ -1244,7 +1312,10 @@ namespace US4U67.Editor
                     default:
                         if (!StructAssignment())
                         {
+                            string target = Peek(1).Source == "=" ? TypeOf(Cur.Source) : null;
+                            int assigned = p + 2;
                             Expression("", true);
+                            if (target != null) Coerce(target, assigned, p);
                             EndStatement();
                         }
                         return false;
