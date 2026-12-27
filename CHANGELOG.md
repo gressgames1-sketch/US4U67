@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.4.5
+- Fix duplicated cursor and selection in US4U67 Studio.
+
 ## 0.4.4
 - Selected text is drawn in white on blue; the Studio shows its version.
 

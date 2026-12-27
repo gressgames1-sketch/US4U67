@@ -241,7 +241,7 @@ namespace US4U67.Editor
 
             Texture2D icon = US4U67AssetLifecycle.GetOrCreatePaperIcon(32);
             GUILayout.Label(icon, GUILayout.Width(18), GUILayout.Height(18));
-            GUILayout.Label("US4U67 Studio 0.4.4", _headerStyle, GUILayout.Width(140));
+            GUILayout.Label("US4U67 Studio 0.4.5", _headerStyle, GUILayout.Width(140));
 
             bool isDirty = _editorBuffer != _savedSnapshot;
             string fileLabel = string.IsNullOrEmpty(_activeUsPath)
@@ -383,7 +383,8 @@ namespace US4U67.Editor
             Color caret = GUI.skin.settings.cursorColor;
             Color selection = GUI.skin.settings.selectionColor;
             GUI.skin.settings.cursorColor = Color.white;
-            GUI.skin.settings.selectionColor = new Color(0.20f, 0.45f, 0.80f, 0.80f);
+            // Hide Unity's own selection while colors are on, otherwise there would be two.
+            GUI.skin.settings.selectionColor = colored ? new Color(0f, 0f, 0f, 0f) : new Color(0.16f, 0.42f, 0.85f, 1f);
 
             GUI.SetNextControlName("us4u67code");
             _editorBuffer = GUILayout.TextArea(_editorBuffer, colored ? _inputStyle : _codeStyle,
@@ -408,12 +409,12 @@ namespace US4U67.Editor
                 Rect area = GUILayoutUtility.GetLastRect();
                 GUI.Label(area, _colorText, _colorStyle);
                 if (editor != null)
-                    DrawCaretAndSelection(area);
+                    DrawSelection(area);
             }
         }
 
-        // With invisible text Unity also hides its own cursor and selection, so we draw them.
-        private void DrawCaretAndSelection(Rect area)
+        // Unity draws the cursor; the selection is drawn here so the selected text can be white.
+        private void DrawSelection(Rect area)
         {
             var content = new GUIContent(_editorBuffer);
             int from = Mathf.Clamp(Mathf.Min(_cursor, _selection), 0, _editorBuffer.Length);
@@ -443,13 +444,6 @@ namespace US4U67.Editor
                 EditorGUI.DrawRect(line, highlight);
                 GUI.Label(line, _editorBuffer.Substring(start, end - start), selected);
                 start = end + 1;
-            }
-
-            if (EditorApplication.timeSinceStartup % 1.0 < 0.6)
-            {
-                int index = Mathf.Clamp(_cursor, 0, _editorBuffer.Length);
-                Vector2 caret = _codeStyle.GetCursorPixelPosition(area, content, index);
-                EditorGUI.DrawRect(new Rect(caret.x, caret.y, 2f, height), Color.white);
             }
         }
 
