@@ -161,8 +161,18 @@ namespace US4U67.Editor
             _inputStyle.hover.textColor = hidden;
             _inputStyle.active.textColor = hidden;
 
-            _colorStyle = new GUIStyle(_codeStyle) { richText = true };
-            _colorStyle.normal.background = null;
+            // Built from an empty style: any background here would cover the cursor and the selection.
+            _colorStyle = new GUIStyle
+            {
+                font = _codeStyle.font,
+                fontSize = _codeStyle.fontSize,
+                wordWrap = false,
+                richText = true,
+                alignment = _codeStyle.alignment,
+                padding = _codeStyle.padding,
+                contentOffset = _codeStyle.contentOffset
+            };
+            _colorStyle.normal.textColor = _codeStyle.normal.textColor;
             _colorStyle.hover.textColor = _codeStyle.normal.textColor;
 
             _gutterStyle = new GUIStyle(EditorStyles.label)
@@ -367,12 +377,15 @@ namespace US4U67.Editor
             // Very large files are shown without colors.
             bool colored = _editorBuffer.Length < 12000;
             Color caret = GUI.skin.settings.cursorColor;
-            GUI.skin.settings.cursorColor = _codeStyle.normal.textColor;
+            Color selection = GUI.skin.settings.selectionColor;
+            GUI.skin.settings.cursorColor = Color.white;
+            GUI.skin.settings.selectionColor = new Color(0.20f, 0.45f, 0.80f, 0.80f);
 
             GUI.SetNextControlName("us4u67code");
             _editorBuffer = GUILayout.TextArea(_editorBuffer, colored ? _inputStyle : _codeStyle,
                 GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
             GUI.skin.settings.cursorColor = caret;
+            GUI.skin.settings.selectionColor = selection;
 
             TextEditor editor = CodeTextEditor();
             if (editor != null)

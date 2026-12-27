@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.4.1
+- Fix invisible cursor and text selection in US4U67 Studio.
+
 ## 0.4.0
 - Syntax colors and word suggestions in US4U67 Studio.
 - Object literals `{ a: 1 }` become `Hashtable`.
