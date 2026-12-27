@@ -9,7 +9,7 @@ namespace US4U67.Editor
     // UnityScript (.js) -> C# transpiler.
     // Works on tokens and preserves line breaks, so that "#line" makes
     // CSxxxx errors point to the right line of the .js file.
-    public static class US4U67Transpiler
+    public static partial class US4U67Transpiler
     {
         public static bool ShouldTranspile(string usAssetPath)
         {
@@ -66,7 +66,7 @@ namespace US4U67.Editor
 
         private sealed class Abort : Exception { }
 
-        private sealed class Job
+        private sealed partial class Job
         {
             internal static readonly HashSet<string> CsOnlyKeywords = new HashSet<string>(
                 ("abstract as base bool byte char checked const decimal delegate double event explicit extern " +
@@ -135,6 +135,7 @@ namespace US4U67.Editor
                     if (errors == 0)
                     {
                         Scan();
+                        InferTypes();
                         while (Cur.Kind != Kind.End)
                             TopLevel();
                     }
@@ -166,6 +167,7 @@ namespace US4U67.Editor
                     sb.Append(" : MonoBehaviour");
                 sb.Append("\n{\n#line 1 \"").Append(LinePath()).Append("\"\n");
                 sb.Append(Emit());
+                sb.Append('\n').Append(TakeProperties());
                 sb.Append("\n#line default\n}\n");
                 code = sb.ToString();
                 return true;
@@ -627,6 +629,20 @@ namespace US4U67.Editor
                 if (name == "Random" && !member && next.Source == "." && Peek(2).Source == "RandomRange")
                     Peek(2).Out = "Range";
 
+                if (name == "GetChildCount" && member && next.Source == "(" && Peek(2).Source == ")")
+                {
+                    k.Out = "childCount";
+                    next.Out = "";
+                    Peek(2).Out = "";
+                    return true;
+                }
+
+                if (name == "DestroyObject" && !member && !declared.Contains(name))
+                {
+                    k.Out = "Destroy";
+                    return true;
+                }
+
                 if (name == "FindChild" && member)
                 {
                     k.Out = "Find";
@@ -971,7 +987,9 @@ namespace US4U67.Editor
                 }
 
                 while (!Is("}") && Cur.Kind != Kind.End) TopLevel();
+                var mine = TakeProperties();
                 Token close = Expect("}", "Close the class with '}'.");
+                close.Before = mine + close.Before;
                 if (isScript) { close.Out = ""; open.Out = ""; }
                 else hoisted.Add(new[] { modifiersStart, p - 1 });
                 currentClass = null;
@@ -1038,6 +1056,8 @@ namespace US4U67.Editor
                     if (Accept(":")) type = ReadType();
                     Erase(typeStart, p);
                     int afterType = p;
+                    if (type == null && !Is("in") && !Is("="))
+                        type = Inferred(name.Source);
 
                     if (!isField && Is("in")) // for (var x in list)
                     {
@@ -1106,6 +1126,7 @@ namespace US4U67.Editor
                     if (type == null && isField)
                     {
                         type = inferred == "new" ? null : inferred;
+                        if (type == null) type = Inferred(name.Source);
                         if (type == null)
                             Error(name, "US0110", "Field '" + name.Source + "' needs an explicit type.",
                                 "C# fields cannot use 'var'. Use: var " + name.Source + " : Type = ...;");
@@ -1126,30 +1147,43 @@ namespace US4U67.Editor
             private void Function(int modifiersStart)
             {
                 Token keyword = Next();
-                if (Cur.Kind != Kind.Id || Peek(1).Source != "(")
+                bool isAccessor = (Cur.Source == "get" || Cur.Source == "set") && Peek(1).Kind == Kind.Id && Peek(2).Source == "(";
+                if (!isAccessor && (Cur.Kind != Kind.Id || Peek(1).Source != "("))
                 {
                     Error(Cur, "US0102", "Malformed function declaration.", "Use: function Name(a : float) : void { ... }");
                     Recover();
                     return;
                 }
+                string accessor = null;
+                if ((Cur.Source == "get" || Cur.Source == "set") && Peek(1).Kind == Kind.Id)
+                {
+                    accessor = Cur.Source;
+                    Cur.Out = "";
+                    Next();
+                    t[p].Trivia = "";
+                }
                 Token name = Next();
+                string property = name.Source;
+                if (accessor != null) name.Out = "us_" + accessor + "_" + property;
                 Next();
+                string firstParameterType = null;
                 locals.Clear();
 
                 while (!Is(")"))
                 {
                     Token parameter = Next();
                     int typeStart = p;
-                    if (!Accept(":"))
+                    string type = Accept(":") ? ReadType() : Inferred(parameter.Source);
+                    if (type == null)
                     {
-                        Error(parameter, "US0111", "Parameter '" + parameter.Source + "' has no type.", "Use: " + parameter.Source + " : float");
+                        Error(parameter, "US0111", "Could not guess the type of parameter '" + parameter.Source + "'.", "Use: " + parameter.Source + " : float");
                         throw new Abort();
                     }
-                    string type = ReadType();
                     Erase(typeStart, p);
                     if (CsOnlyKeywords.Contains(parameter.Source)) parameter.Out = "@" + parameter.Source;
                     parameter.Before = type + " ";
                     locals[parameter.Source] = type;
+                    if (firstParameterType == null) firstParameterType = type;
                     if (!Accept(",")) break;
                 }
                 Expect(")", "Close the parameter list.");
@@ -1162,6 +1196,7 @@ namespace US4U67.Editor
                 if (coroutines.Contains(name.Source)) returnType = "IEnumerator";
                 else if (returnType == null)
                 {
+                    string guessed = Inferred("()" + name.Source);
                     int depth = 0;
                     for (int j = p; j < t.Count - 1; j++)
                     {
@@ -1178,12 +1213,13 @@ namespace US4U67.Editor
                         }
                         else if (t[j].Source == "return" && !t[j + 1].Trivia.Contains("\n") && t[j + 1].Source != ";" && t[j + 1].Source != "}")
                         {
-                            Error(name, "US0112", "'" + name.Source + "' returns a value but declares no return type.",
+                            if (guessed == null)
+                                Error(name, "US0112", "'" + name.Source + "' returns a value but declares no return type.",
                                 "Use: function " + name.Source + "(...) : Type");
                             break;
                         }
                     }
-                    returnType = "void";
+                    returnType = guessed ?? "void";
                 }
 
                 var modifiers = new StringBuilder();
@@ -1191,6 +1227,11 @@ namespace US4U67.Editor
                 if (modifiersStart == t.IndexOf(keyword) && !inInterface && (currentClass != null || !Messages.Contains(name.Source))) modifiers.Append("public ");
                 else if (modifiers.ToString() == "static ") modifiers.Insert(0, "public ");
                 Erase(modifiersStart, t.IndexOf(keyword));
+                if (accessor != null)
+                    AddAccessor(property, accessor, accessor == "get" ? returnType : firstParameterType);
+
+                if (accessor == "set") returnType = "void";
+
                 bool constructor = currentClass != null && name.Source == currentClass;
                 keyword.Out = constructor ? modifiers.ToString().TrimEnd() : modifiers + returnType;
 

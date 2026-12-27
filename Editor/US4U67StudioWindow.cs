@@ -72,6 +72,7 @@ namespace US4U67.Editor
             titleContent = new GUIContent("US4U67 Studio", US4U67AssetLifecycle.GetOrCreatePaperIcon(32));
             RefreshFileList();
 
+            Undo.undoRedoPerformed += OnUndoRedo;
             saveChangesMessage = "US4U67 Studio has unsaved changes. Save before closing?";
 
             // After a recompile, keep unsaved text.
@@ -241,7 +242,7 @@ namespace US4U67.Editor
 
             Texture2D icon = US4U67AssetLifecycle.GetOrCreatePaperIcon(32);
             GUILayout.Label(icon, GUILayout.Width(18), GUILayout.Height(18));
-            GUILayout.Label("US4U67 Studio 0.4.5", _headerStyle, GUILayout.Width(140));
+            GUILayout.Label("US4U67 Studio 0.5.0", _headerStyle, GUILayout.Width(140));
 
             bool isDirty = _editorBuffer != _savedSnapshot;
             string fileLabel = string.IsNullOrEmpty(_activeUsPath)
@@ -387,8 +388,10 @@ namespace US4U67.Editor
             GUI.skin.settings.selectionColor = colored ? new Color(0f, 0f, 0f, 0f) : new Color(0.16f, 0.42f, 0.85f, 1f);
 
             GUI.SetNextControlName("us4u67code");
-            _editorBuffer = GUILayout.TextArea(_editorBuffer, colored ? _inputStyle : _codeStyle,
+            string typed = GUILayout.TextArea(_editorBuffer, colored ? _inputStyle : _codeStyle,
                 GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
+            if (typed != _editorBuffer)
+                Change(typed);
             GUI.skin.settings.cursorColor = caret;
             GUI.skin.settings.selectionColor = selection;
 
@@ -460,6 +463,28 @@ namespace US4U67.Editor
             return (TextEditor)GUIUtility.GetStateObject(typeof(TextEditor), GUIUtility.keyboardControl);
         }
 
+        // Records each edit in Unity's Undo, so Ctrl+Z and Ctrl+Y work.
+        private void Change(string text)
+        {
+            if (text.Length != _editorBuffer.Length + 1 || text.IndexOf('\n', 0) != _editorBuffer.IndexOf('\n', 0))
+                Undo.IncrementCurrentGroup();
+            Undo.RecordObject(this, "Edit Script");
+            _editorBuffer = text;
+        }
+
+        private void OnUndoRedo()
+        {
+            TextEditor editor = CodeTextEditor();
+            if (editor != null)
+                editor.text = _editorBuffer;
+            Repaint();
+        }
+
+        private void OnDisable()
+        {
+            Undo.undoRedoPerformed -= OnUndoRedo;
+        }
+
         private void DrawSuggestions()
         {
             string prefix = US4U67Highlighter.WordBefore(_editorBuffer, _cursor);
@@ -480,7 +505,7 @@ namespace US4U67.Editor
             if (start < 0 || _cursor > _editorBuffer.Length)
                 return;
 
-            _editorBuffer = _editorBuffer.Substring(0, start) + word + _editorBuffer.Substring(_cursor);
+            Change(_editorBuffer.Substring(0, start) + word + _editorBuffer.Substring(_cursor));
             _cursor = start + word.Length;
 
             TextEditor editor = CodeTextEditor();
@@ -532,6 +557,7 @@ namespace US4U67.Editor
             _activeUsPath = usAssetPath.Replace("\\", "/");
             _editorBuffer = File.ReadAllText(_activeUsPath, Encoding.UTF8);
             _savedSnapshot = _editorBuffer;
+            Undo.ClearUndo(this); // never undo into another file
             _diagnostics.Clear();
 
             string generatedPath = US4U67Transpiler.GetGeneratedCsPath(_activeUsPath);

@@ -22,7 +22,7 @@ Typed variables, arrays, `List.<T>`, functions, Unity messages, `if`, `for`, `fo
 Some old APIs are rewritten: `Application.LoadLevel`, `rigidbody`, `renderer`, `collider`, `audio` and similar shortcuts, `rigidbody.velocity`, `gameObject.active`.
 
 ## Limitations
-- No `eval` or dynamic typing. Object literals only work in variable declarations. Untyped parameters are not supported.
+- No `eval`. Types are guessed when possible, but a variable cannot change type. Object literals only work in variable declarations.
 - `Array` elements are `object`, so you may need a type cast for math.
 - Only the old APIs listed above are rewritten.
 - There is no full type analysis, so some problems show up as CSxxxx errors.

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0
+- Guess types of untyped variables, parameters and return values.
+- `function get` / `function set` properties.
+- `GetChildCount` and `DestroyObject` are rewritten.
+- Undo / redo in US4U67 Studio.
+
 ## 0.4.5
 - Fix duplicated cursor and selection in US4U67 Studio.
 
