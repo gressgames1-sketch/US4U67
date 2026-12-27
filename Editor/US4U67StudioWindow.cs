@@ -37,7 +37,13 @@ namespace US4U67.Editor
         private static readonly Color TextMuted = new Color(0.62f, 0.65f, 0.70f, 1f);
 
         private GUIStyle _codeStyle;
+        private GUIStyle _inputStyle;
+        private GUIStyle _colorStyle;
+        private string _colorSource;
+        private string _colorText = "";
         private int _cursor;
+        private int _selection;
+        [SerializeField] private bool _useColors = true;
         private GUIStyle _gutterStyle;
         private GUIStyle _headerStyle;
         private GUIStyle _tabStyle;
@@ -149,6 +155,28 @@ namespace US4U67.Editor
             _codeStyle.normal.textColor = new Color(0.92f, 0.93f, 0.95f, 1f);
             _codeStyle.focused.textColor = _codeStyle.normal.textColor;
 
+            // The typed text is invisible; the colored copy is drawn on top of it.
+            _inputStyle = new GUIStyle(_codeStyle);
+            Color hidden = new Color(0f, 0f, 0f, 0f);
+            _inputStyle.normal.textColor = hidden;
+            _inputStyle.focused.textColor = hidden;
+            _inputStyle.hover.textColor = hidden;
+            _inputStyle.active.textColor = hidden;
+
+            // Built from an empty style: any background here would cover the cursor and the selection.
+            _colorStyle = new GUIStyle
+            {
+                font = _codeStyle.font,
+                fontSize = _codeStyle.fontSize,
+                wordWrap = false,
+                richText = true,
+                alignment = _codeStyle.alignment,
+                padding = _codeStyle.padding,
+                contentOffset = _codeStyle.contentOffset
+            };
+            _colorStyle.normal.textColor = _codeStyle.normal.textColor;
+            _colorStyle.hover.textColor = _codeStyle.normal.textColor;
+
             _gutterStyle = new GUIStyle(EditorStyles.label)
             {
                 fontSize = 12,
@@ -213,7 +241,7 @@ namespace US4U67.Editor
 
             Texture2D icon = US4U67AssetLifecycle.GetOrCreatePaperIcon(32);
             GUILayout.Label(icon, GUILayout.Width(18), GUILayout.Height(18));
-            GUILayout.Label("US4U67 Studio", _headerStyle, GUILayout.Width(105));
+            GUILayout.Label("US4U67 Studio 0.4.4", _headerStyle, GUILayout.Width(140));
 
             bool isDirty = _editorBuffer != _savedSnapshot;
             string fileLabel = string.IsNullOrEmpty(_activeUsPath)
@@ -234,6 +262,8 @@ namespace US4U67.Editor
                 PingGeneratedCs();
 
             GUI.enabled = true;
+
+            _useColors = GUILayout.Toggle(_useColors, "Colors", EditorStyles.toolbarButton, GUILayout.Width(55));
 
             if (GUILayout.Button(Iconed("Refresh", "Refresh"), EditorStyles.toolbarButton, GUILayout.Width(80)))
                 RefreshFileList();
@@ -348,17 +378,85 @@ namespace US4U67.Editor
 
         private void DrawCodeEditor()
         {
+            // Very large files are shown without colors.
+            bool colored = _useColors && _editorBuffer.Length < 12000;
             Color caret = GUI.skin.settings.cursorColor;
+            Color selection = GUI.skin.settings.selectionColor;
             GUI.skin.settings.cursorColor = Color.white;
+            GUI.skin.settings.selectionColor = new Color(0.20f, 0.45f, 0.80f, 0.80f);
 
             GUI.SetNextControlName("us4u67code");
-            _editorBuffer = GUILayout.TextArea(_editorBuffer, _codeStyle,
+            _editorBuffer = GUILayout.TextArea(_editorBuffer, colored ? _inputStyle : _codeStyle,
                 GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
             GUI.skin.settings.cursorColor = caret;
+            GUI.skin.settings.selectionColor = selection;
 
             TextEditor editor = CodeTextEditor();
             if (editor != null)
+            {
                 _cursor = editor.cursorIndex;
+                _selection = editor.selectIndex;
+            }
+
+            if (colored && Event.current.type == EventType.Repaint)
+            {
+                if (_colorSource != _editorBuffer)
+                {
+                    _colorSource = _editorBuffer;
+                    _colorText = US4U67Highlighter.Colorize(_editorBuffer);
+                }
+                Rect area = GUILayoutUtility.GetLastRect();
+                GUI.Label(area, _colorText, _colorStyle);
+                if (editor != null)
+                    DrawCaretAndSelection(area);
+            }
+        }
+
+        // With invisible text Unity also hides its own cursor and selection, so we draw them.
+        private void DrawCaretAndSelection(Rect area)
+        {
+            var content = new GUIContent(_editorBuffer);
+            int from = Mathf.Clamp(Mathf.Min(_cursor, _selection), 0, _editorBuffer.Length);
+            int to = Mathf.Clamp(Mathf.Max(_cursor, _selection), 0, _editorBuffer.Length);
+            float height = _codeStyle.lineHeight;
+            Color highlight = new Color(0.16f, 0.42f, 0.85f, 1f);
+            var selected = new GUIStyle
+            {
+                font = _codeStyle.font,
+                fontSize = _codeStyle.fontSize,
+                richText = false,
+                wordWrap = false
+            };
+            selected.normal.textColor = Color.white;
+            selected.hover.textColor = Color.white;
+
+            int start = from;
+            while (start < to)
+            {
+                int end = _editorBuffer.IndexOf('\n', start);
+                if (end < 0 || end > to)
+                    end = to;
+
+                Vector2 a = _codeStyle.GetCursorPixelPosition(area, content, start);
+                Vector2 b = _codeStyle.GetCursorPixelPosition(area, content, end);
+                var line = new Rect(a.x, a.y, Mathf.Max(4f, b.x - a.x), height);
+                EditorGUI.DrawRect(line, highlight);
+                GUI.Label(line, _editorBuffer.Substring(start, end - start), selected);
+                start = end + 1;
+            }
+
+            if (EditorApplication.timeSinceStartup % 1.0 < 0.6)
+            {
+                int index = Mathf.Clamp(_cursor, 0, _editorBuffer.Length);
+                Vector2 caret = _codeStyle.GetCursorPixelPosition(area, content, index);
+                EditorGUI.DrawRect(new Rect(caret.x, caret.y, 2f, height), Color.white);
+            }
+        }
+
+        // Keeps the cursor blinking.
+        private void OnInspectorUpdate()
+        {
+            Repaint();
         }
 
         private TextEditor CodeTextEditor()

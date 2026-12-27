@@ -1,7 +1,7 @@
 # Changelog
 
-## 0.4.3
-- Remove syntax colors: they hid the cursor and text selection.
+## 0.4.4
+- Selected text is drawn in white on blue; the Studio shows its version.
 
 ## 0.4.2
 - Draw the Studio cursor and selection so they stay visible; add a "Colors" toggle.
