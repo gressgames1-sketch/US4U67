@@ -17,12 +17,13 @@ If you used the old `Assets/US4U67/Editor` folder, delete that folder first. Kee
 Generated C# is written to `Assets/US4U67/Generated`. Do not edit it.
 
 ## Supported
-Typed variables, arrays, `List.<T>`, functions, Unity messages, `if`, `for`, `for in`, `while`, `do`, `switch`, `try/catch`, `yield`, `@` attributes and `import`, `class` (with `extends`).
+Typed variables, arrays, `List.<T>`, functions, Unity messages, `if`, `for`, `for in`, `while`, `do`, `switch`, `try/catch`, `yield`, `@` attributes and `import`, `class` (with `extends` / `implements`), `interface`, anonymous functions, JavaScript `Array`, and numbers or strings as conditions.
 
 Some old APIs are rewritten: `Application.LoadLevel`, `rigidbody`, `renderer`, `collider`, `audio` and similar shortcuts, `rigidbody.velocity`, `gameObject.active`.
 
 ## Limitations
-- No `eval`, JavaScript `Array`/`Function`, anonymous or nested functions, `interface`, or dynamic typing.
+- No `eval`, dynamic typing or object literals. Untyped parameters are not supported.
+- `Array` elements are `object`, so you may need a type cast for math.
 - Only the old APIs listed above are rewritten.
 - There is no full type analysis, so some problems show up as CSxxxx errors.
 - Two scripts cannot share a name.

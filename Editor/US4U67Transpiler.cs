@@ -98,6 +98,10 @@ namespace US4U67.Editor
             private bool inCoroutine;
             private string currentClass;    // nested class being parsed
             private string baseType;        // from "class FileName extends X"
+            private bool inInterface;
+            private bool quiet;             // used when indexing other scripts
+            private readonly List<int[]> hoisted = new List<int[]>(); // global types: first and last token
+            private Dictionary<string, HashSet<string>> projectCoroutines;
             private readonly HashSet<string> declared = new HashSet<string>();
 
             // Shortcuts removed from Component/GameObject in modern Unity.
@@ -122,6 +126,11 @@ namespace US4U67.Editor
                 {
                     CheckDuplicateName(className);
                     Lex();
+                    if (errors == 0 && LooksLikePlainJavaScript())
+                    {
+                        code = "// US4U67: " + path + " looks like plain JavaScript and was skipped.\n";
+                        return false;
+                    }
                     CheckBrackets();
                     if (errors == 0)
                     {
@@ -147,6 +156,7 @@ namespace US4U67.Editor
                 foreach (string u in usings)
                     sb.Append("using ").Append(u).Append(";\n");
                 sb.Append('\n');
+                sb.Append(EmitHoisted());
                 foreach (string a in classAttributes)
                     sb.Append(a).Append('\n');
                 sb.Append("public class ").Append(className);
@@ -154,11 +164,7 @@ namespace US4U67.Editor
                     sb.Append(" : ").Append(baseType);
                 else if (isBehaviour)
                     sb.Append(" : MonoBehaviour");
-                sb.Append("\n{\n#line 1 \"");
-                // #line paths are relative to the generated file's folder, so climb back to the project root.
-                for (int up = GetGeneratedCsPath(path).Split('/').Length - 1; up > 0; up--)
-                    sb.Append("../");
-                sb.Append(path).Append("\"\n");
+                sb.Append("\n{\n#line 1 \"").Append(LinePath()).Append("\"\n");
                 sb.Append(Emit());
                 sb.Append("\n#line default\n}\n");
                 code = sb.ToString();
@@ -188,7 +194,7 @@ namespace US4U67.Editor
             private void Error(Token at, string errorCode, string message, string help)
             {
                 errors++;
-                if (errors <= 30)
+                if (!quiet && errors <= 30)
                     US4U67Diagnostics.LogError(path, at.Line, at.Column, errorCode, message, help);
             }
 
@@ -217,8 +223,9 @@ namespace US4U67.Editor
                     if (c == '\n') { trivia.Append(c); i++; line++; lineStart = i; continue; }
                     if (char.IsWhiteSpace(c)) { trivia.Append(c); i++; continue; }
 
-                    bool pragma = c == '#' && source.Substring(lineStart, i - lineStart).Trim().Length == 0;
-                    if (pragma || (c == '/' && next == '/'))
+                    bool lineHead = c == '#' && source.Substring(lineStart, i - lineStart).Trim().Length == 0;
+                    bool pragma = lineHead && string.CompareOrdinal(source, i, "#pragma", 0, 7) == 0;
+                    if (lineHead || (c == '/' && next == '/'))
                     {
                         int end = source.IndexOf('\n', i);
                         if (end < 0) end = n;
@@ -452,7 +459,8 @@ namespace US4U67.Editor
                 else if (k.Source == "." && next.Source == "<") k.Out = ""; // List.<T>
                 else if (k.Source == "function")
                 {
-                    Error(k, "US0301", "Anonymous or nested functions are not supported.", "Declare a named function at class level.");
+                    if (next.Source == "(") { Lambda(); return; }
+                    Error(k, "US0301", "A named function inside a function is not supported.", "Move it to class level.");
                 }
                 else if (k.Kind == Kind.Id && !Legacy(k, next, member))
                 {
@@ -466,14 +474,25 @@ namespace US4U67.Editor
                             Error(k, "US0302", "eval() does not exist in C#.", "Replace it with explicit logic.");
                             break;
                         case "Array":
+                            // JavaScript Array -> runtime class shipped with the package.
+                            if (!member && next.Source != "." && !declared.Contains("Array"))
+                            {
+                                k.Out = "US4U67.Runtime.UnityScriptArray";
+                                if (next.Source == "(" && (p == 0 || Prev.Source != "new")) k.Before = "new ";
+                            }
+                            break;
                         case "Function":
-                            if (!member)
-                                Error(k, "US0303", "The UnityScript type '" + k.Source + "' is not supported.",
-                                    "Use T[] or List.<T>; for callbacks use System.Action or System.Func.");
+                            if (!member && !declared.Contains("Function")) k.Out = "System.Action";
                             break;
                         case "Vector2":
                         case "Vector3":
                         case "Vector4":
+                        case "Vector2Int":
+                        case "Vector3Int":
+                        case "Color32":
+                        case "Ray":
+                        case "Bounds":
+                        case "GUIContent":
                         case "Color":
                         case "Rect":
                         case "WaitForSeconds":
@@ -489,7 +508,7 @@ namespace US4U67.Editor
                             if (!member) k.Out = k.Source == "parseInt" ? "int.Parse" : "float.Parse";
                             break;
                         case "print":
-                            if (!member && !isBehaviour) k.Out = "Debug.Log";
+                            if (!member && (!isBehaviour || currentClass != null)) k.Out = "Debug.Log";
                             break;
                         case "length":
                             if (member && p > 1)
@@ -502,7 +521,16 @@ namespace US4U67.Editor
                         case "GetComponentInChildren":
                         case "GetComponentInParent":
                         case "AddComponent":
+                        case "FindObjectOfType":
+                        case "FindObjectsOfType":
                             Token arg = Peek(2);
+                            // GetComponent("Health") -> GetComponent<Health>()
+                            if (next.Source == "(" && Peek(3).Source == ")" && arg.Kind == Kind.String &&
+                                Regex.IsMatch(arg.Source, "^[\"'][A-Z][A-Za-z0-9_]*[\"']$"))
+                            {
+                                k.After = "<" + arg.Source.Substring(1, arg.Source.Length - 2) + ">";
+                                arg.Out = "";
+                            }
                             if (next.Source == "(" && Peek(3).Source == ")" && arg.Kind == Kind.Id &&
                                 char.IsUpper(arg.Source[0]) && TypeOf(arg.Source) == null)
                             {
@@ -513,6 +541,20 @@ namespace US4U67.Editor
                         default:
                             if (CsOnlyKeywords.Contains(k.Source) && TypeOf(k.Source) != null) k.Out = "@" + k.Source;
                             break;
+                    }
+
+                    if (member && next.Source == "(" && p > 1)
+                    {
+                        Token owner = t[p - 2];
+                        string ownerType = TypeOf(owner.Source);
+                        bool statement = p == 2 || owner.Trivia.Contains("\n") || t[p - 3].Source == ";" ||
+                                         t[p - 3].Source == "{" || t[p - 3].Source == "}" || t[p - 3].Source == "yield";
+                        int close = Closing(p + 1);
+                        if (statement && close > 0 && ownerType != null && IsCoroutineOf(ownerType, k.Source))
+                        {
+                            owner.Before += owner.Out + ".StartCoroutine(";
+                            t[close].After += ")";
+                        }
                     }
 
                     if (!member && coroutines.Contains(k.Source) && next.Source == "(" && p > 0 &&
@@ -558,6 +600,36 @@ namespace US4U67.Editor
                     return false;
                 }
 
+                if (name == "Screen" && !member && next.Source == "." && !declared.Contains(name))
+                {
+                    Token api = Peek(2);
+                    if (api.Source == "showCursor")
+                    {
+                        k.Out = "UnityEngine.Cursor";
+                        api.Out = "visible";
+                    }
+                    else if (api.Source == "lockCursor" && Peek(3).Source == "=")
+                    {
+                        k.Out = "UnityEngine.Cursor";
+                        api.Out = "lockState";
+                        int end = p + 4;
+                        while (t[end].Kind != Kind.End && t[end].Source != ";" && t[end].Source != "}" &&
+                               (end == p + 4 || !t[end].Trivia.Contains("\n"))) end++;
+                        t[p + 4].Before = "(";
+                        t[end - 1].After += ") ? UnityEngine.CursorLockMode.Locked : UnityEngine.CursorLockMode.None";
+                    }
+                    return false;
+                }
+
+                if (name == "FindChild" && member)
+                {
+                    k.Out = "Find";
+                    return true;
+                }
+
+                if (!member && !declared.Contains(name) && (name == "particleEmitter" || name == "networkView" || name == "Network"))
+                    Error(k, "US0307", "'" + name + "' was removed from Unity.", "Rewrite this part with the current system.");
+
                 Token owner = member && p > 1 ? t[p - 2] : null;
                 string ownerType = owner == null ? null : TypeOf(owner.Source);
                 bool onObject = owner != null && (owner.Source == "gameObject" || owner.Source == "transform" ||
@@ -575,6 +647,13 @@ namespace US4U67.Editor
                      ownerType == "Rigidbody" || ownerType == "Rigidbody2D"))
                 {
                     k.Out = "linearVelocity";
+                    return true;
+                }
+
+                if ((name == "drag" || name == "angularDrag") && owner != null &&
+                    (owner.Source == "rigidbody" && !declared.Contains(owner.Source) || ownerType == "Rigidbody"))
+                {
+                    k.Out = name == "drag" ? "linearDamping" : "angularDamping";
                     return true;
                 }
 
@@ -632,6 +711,68 @@ namespace US4U67.Editor
                 if (s.StartsWith("0x") || s.StartsWith("0X")) return;
                 if (s.IndexOfAny(new[] { '.', 'e', 'E' }) >= 0 && "fFdDmM".IndexOf(s[s.Length - 1]) < 0)
                     k.Out = s + "f";
+            }
+
+            // function(a : int) : int { ... }  ->  (int a) => { ... }
+            private void Lambda()
+            {
+                Token keyword = Next();
+                keyword.Out = "";
+                t[p].Trivia = "";
+                Expect("(", "Use function(a : Type) { ... }.");
+                while (!Is(")"))
+                {
+                    Token parameter = Next();
+                    int typeStart = p;
+                    if (!Accept(":"))
+                    {
+                        Error(parameter, "US0111", "Parameter '" + parameter.Source + "' has no type.", "Use: " + parameter.Source + " : float");
+                        throw new Abort();
+                    }
+                    string type = ReadType();
+                    Erase(typeStart, p);
+                    parameter.Before = type + " ";
+                    locals[parameter.Source] = type;
+                    if (!Accept(",")) break;
+                }
+                Token close = Expect(")", "Close the parameter list.");
+                int returnStart = p;
+                if (Accept(":")) ReadType();
+                Erase(returnStart, p);
+                close.After += " =>";
+                bool wasCoroutine = inCoroutine;
+                inCoroutine = false;
+                Block();
+                inCoroutine = wasCoroutine;
+            }
+
+            // Delegate type for the anonymous function starting at the current token.
+            private string DelegateType()
+            {
+                int saved = p;
+                Next();
+                Next();
+                var types = new List<string>();
+                var copies = new List<string[]>();
+                for (int i = p; i < t.Count; i++) copies.Add(new[] { t[i].Out, t[i].After });
+                while (!Is(")") && Cur.Kind != Kind.End)
+                {
+                    Next();
+                    if (Accept(":")) types.Add(ReadType());
+                    Accept(",");
+                }
+                Accept(")");
+                string result = Accept(":") ? ReadType() : null;
+                for (int i = saved + 2; i < p; i++) { t[i].Out = copies[i - saved - 2][0]; t[i].After = copies[i - saved - 2][1]; }
+                p = saved;
+
+                string name = "System.Action";
+                if (result != null && result != "void")
+                {
+                    name = "System.Func";
+                    types.Add(result);
+                }
+                return types.Count == 0 ? name : name + "<" + string.Join(", ", types.ToArray()) + ">";
             }
 
             // Read a UnityScript type and return the C# equivalent.
@@ -706,6 +847,7 @@ namespace US4U67.Editor
                 else if (Is("function")) Function(modifiersStart);
                 else if (Is("enum"))
                 {
+                    int first = modifiersStart;
                     if (p == modifiersStart) Cur.Before = "public ";
                     while (!Is("{") && Cur.Kind != Kind.End) Next();
                     int depth = 0;
@@ -715,11 +857,10 @@ namespace US4U67.Editor
                         else if (Is("}")) depth--;
                         Rewrite();
                     } while (depth > 0 && Cur.Kind != Kind.End);
+                    Accept(";");
+                    if (currentClass == null) hoisted.Add(new[] { first, p - 1 });
                 }
-                else if (Is("class")) Class(modifiersStart);
-                else if (Is("interface"))
-                    Fail("US0304", "Declaring 'interface' inside a .js file is not supported yet.",
-                        "Move the interface to a separate .cs file.");
+                else if (Is("class") || Is("interface")) Class(modifiersStart);
                 else if (Is("}")) { Error(Cur, "US0003", "'}' has no matching pair.", "Remove the extra closing symbol."); Next(); }
                 else
                     Fail("US0105", "Statement outside of a function.", "Move the code into Start() or another function.");
@@ -734,35 +875,46 @@ namespace US4U67.Editor
                     Fail("US0304", "A class inside another class is not supported.", "Declare it at the top level.");
                     return;
                 }
+                bool isInterface = Is("interface");
                 Token keyword = Next();
                 Token name = Next();
-                bool isScript = name.Source == GetClassName(path);
-                Token extends = null;
-                string parent = null;
+                bool isScript = !isInterface && name.Source == GetClassName(path);
+                var parents = new List<string>();
+                Token extends = null, implements = null;
                 if (Is("extends"))
                 {
                     extends = Next();
-                    parent = ReadType();
+                    parents.Add(ReadType());
+                }
+                if (Is("implements"))
+                {
+                    implements = Next();
+                    do parents.Add(ReadType()); while (Accept(","));
                 }
                 Token open = Expect("{", "Open the class with '{'.");
 
                 if (isScript)
                 {
-                    baseType = parent;
+                    if (implements != null && extends == null) parents.Insert(0, "MonoBehaviour");
+                    baseType = parents.Count > 0 ? string.Join(", ", parents.ToArray()) : null;
                     Erase(modifiersStart, p);
                 }
                 else
                 {
                     Erase(modifiersStart, t.IndexOf(keyword));
-                    keyword.Before = "[System.Serializable] public ";
+                    keyword.Before = isInterface ? "public " : "[System.Serializable] public ";
                     if (extends != null) extends.Out = ":";
+                    if (implements != null) implements.Out = extends != null ? "," : ":";
                     currentClass = name.Source;
+                    inInterface = isInterface;
                 }
 
                 while (!Is("}") && Cur.Kind != Kind.End) TopLevel();
                 Token close = Expect("}", "Close the class with '}'.");
                 if (isScript) { close.Out = ""; open.Out = ""; }
+                else hoisted.Add(new[] { modifiersStart, p - 1 });
                 currentClass = null;
+                inInterface = false;
             }
 
             private void Attribute()
@@ -836,6 +988,8 @@ namespace US4U67.Editor
                     string inferred = null;
                     if (Accept("="))
                     {
+                        if (Is("function") && (type == null || type == "System.Action"))
+                            type = DelegateType();
                         Token value = Cur.Source == "-" ? Peek(1) : Cur;
                         if (value.Kind == Kind.Number)
                             inferred = value.Source.StartsWith("0x") || value.Source.IndexOfAny(new[] { '.', 'e', 'E', 'f', 'F' }) < 0 ? "int" : "float";
@@ -945,6 +1099,15 @@ namespace US4U67.Editor
                     {
                         if (t[j].Source == "{") depth++;
                         else if (t[j].Source == "}" && --depth == 0) break;
+                        else if (t[j].Source == "function")
+                        {
+                            // Returns inside an anonymous function belong to it, not to this one.
+                            int inner = 0;
+                            while (j < t.Count - 1 && t[j].Source != "{") j++;
+                            for (; j < t.Count - 1; j++)
+                                if (t[j].Source == "{") inner++;
+                                else if (t[j].Source == "}" && --inner == 0) break;
+                        }
                         else if (t[j].Source == "return" && !t[j + 1].Trivia.Contains("\n") && t[j + 1].Source != ";" && t[j + 1].Source != "}")
                         {
                             Error(name, "US0112", "'" + name.Source + "' returns a value but declares no return type.",
@@ -957,11 +1120,18 @@ namespace US4U67.Editor
 
                 var modifiers = new StringBuilder();
                 for (int i = modifiersStart; t[i] != keyword; i++) modifiers.Append(t[i].Source).Append(' ');
-                if (modifiersStart == t.IndexOf(keyword) && !Messages.Contains(name.Source)) modifiers.Append("public ");
+                if (modifiersStart == t.IndexOf(keyword) && !inInterface && (currentClass != null || !Messages.Contains(name.Source))) modifiers.Append("public ");
                 else if (modifiers.ToString() == "static ") modifiers.Insert(0, "public ");
                 Erase(modifiersStart, t.IndexOf(keyword));
                 bool constructor = currentClass != null && name.Source == currentClass;
                 keyword.Out = constructor ? modifiers.ToString().TrimEnd() : modifiers + returnType;
+
+                if (inInterface)
+                {
+                    EndStatement();
+                    locals.Clear();
+                    return;
+                }
 
                 if (!Is("{"))
                 {
@@ -987,10 +1157,23 @@ namespace US4U67.Editor
             private void Condition()
             {
                 Expect("(", "The condition needs parentheses.");
-                string type = TypeOf(Cur.Source);
-                if (Peek(1).Source == ")" && (type == "int" || type == "float" || type == "string"))
-                    Error(Cur, "US0113", "A condition of type " + type + " is not a bool in C#.", "Compare explicitly, e.g. (x != 0).");
+                // UnityScript accepted numbers and strings as conditions; C# needs a comparison.
+                bool negated = Is("!");
+                Token value = negated ? Peek(1) : Cur;
+                string type = TypeOf(value.Source);
+                bool alone = (negated ? Peek(2) : Peek(1)).Source == ")";
                 Expression("", false);
+                if (alone && (type == "int" || type == "float"))
+                {
+                    if (negated) t[p - 2].Out = "";
+                    value.After += negated ? " == 0" : " != 0";
+                }
+                else if (alone && type == "string")
+                {
+                    if (negated) t[p - 2].Out = "";
+                    value.Before = (negated ? "" : "!") + "string.IsNullOrEmpty(";
+                    value.After += ")";
+                }
                 Expect(")", "Close the condition with ')'.");
             }
 
@@ -1186,11 +1369,88 @@ namespace US4U67.Editor
             private string Emit()
             {
                 var sb = new StringBuilder();
-                foreach (Token k in t)
+                int block = 0;
+                for (int i = 0; i < t.Count; i++)
                 {
+                    Token k = t[i];
+                    if (block < hoisted.Count && i == hoisted[block][0])
+                    {
+                        // Leave only the line breaks behind, so line numbers stay aligned.
+                        sb.Append(k.Trivia);
+                        for (int j = i; j <= hoisted[block][1]; j++)
+                            foreach (char c in (j == i ? "" : t[j].Trivia) + t[j].Before + t[j].Out + t[j].After)
+                                if (c == '\n') sb.Append('\n');
+                        i = hoisted[block++][1];
+                        continue;
+                    }
                     sb.Append(k.Trivia).Append(k.Before).Append(k.Out).Append(k.After);
                 }
                 return Reindent(sb.ToString());
+            }
+
+            private string EmitHoisted()
+            {
+                var all = new StringBuilder();
+                foreach (int[] range in hoisted)
+                {
+                    var sb = new StringBuilder();
+                    for (int i = range[0]; i <= range[1]; i++)
+                        sb.Append(i == range[0] ? "" : t[i].Trivia).Append(t[i].Before).Append(t[i].Out).Append(t[i].After);
+                    all.Append("#line ").Append(t[range[0]].Line).Append(" \"").Append(LinePath()).Append("\"\n");
+                    all.Append(Reindent(sb.ToString())).Append("\n#line default\n\n");
+                }
+                return all.ToString();
+            }
+
+            // #line paths are relative to the generated file's folder.
+            private string LinePath()
+            {
+                var sb = new StringBuilder();
+                for (int up = GetGeneratedCsPath(path).Split('/').Length - 1; up > 0; up--)
+                    sb.Append("../");
+                return sb.Append(path).ToString();
+            }
+
+            private bool LooksLikePlainJavaScript()
+            {
+                for (int i = 0; i + 1 < t.Count; i++)
+                {
+                    string x = t[i].Source;
+                    bool declaration = (x == "let" || x == "const") && t[i + 1].Kind == Kind.Id &&
+                                       (i == 0 || t[i].Trivia.Contains("\n") || t[i - 1].Source == "(");
+                    if (x == "=>" || declaration || x == "require" && t[i + 1].Source == "(" || x == "prototype")
+                    {
+                        Warn(t[i], "US0116", "This file looks like plain JavaScript, not UnityScript. It was skipped.",
+                            "Keep web JavaScript in StreamingAssets or WebGLTemplates.");
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            // Coroutine names of every script in the project, to start them from other scripts.
+            private bool IsCoroutineOf(string type, string method)
+            {
+                if (projectCoroutines == null)
+                {
+                    projectCoroutines = new Dictionary<string, HashSet<string>>();
+                    if (Directory.Exists("Assets"))
+                        foreach (string file in Directory.GetFiles("Assets", "*.js", SearchOption.AllDirectories))
+                        {
+                            if (!ShouldTranspile(file)) continue;
+                            try
+                            {
+                                var other = new Job(file, File.ReadAllText(file)) { quiet = true };
+                                other.Lex();
+                                other.Scan();
+                                projectCoroutines[GetClassName(file)] = other.coroutines;
+                            }
+                            catch (Abort) { }
+                            catch (IOException) { }
+                        }
+                }
+                HashSet<string> names;
+                return projectCoroutines.TryGetValue(type, out names) && names.Contains(method);
             }
 
             private static string Reindent(string code)

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0
+- JavaScript `Array`, anonymous functions, `interface` / `implements`.
+- Classes and enums are visible to other scripts; coroutines can be started on another script.
+- Numbers and strings work as conditions. `#if` / `#region` are preserved.
+- More old APIs. Plain JavaScript files are skipped.
+- Built-in editor icons in US4U67 Studio.
+
 ## 0.2.2
 - Fix renaming a script disconnecting attached components.
 - Fix wrong script path in Console messages.

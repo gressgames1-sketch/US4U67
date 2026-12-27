@@ -113,6 +113,25 @@ namespace US4U67.Editor
             base.DiscardChanges();
         }
 
+        // Built-in editor icons. Falls back to plain text if an icon is missing.
+        private static GUIContent Iconed(string iconName, string text)
+        {
+            Texture2D icon = null;
+            if (EditorGUIUtility.isProSkin)
+                icon = EditorGUIUtility.FindTexture("d_" + iconName);
+            if (icon == null)
+                icon = EditorGUIUtility.FindTexture(iconName);
+            return new GUIContent(text, icon);
+        }
+
+        private static GUIContent DiagnosticContent(string message)
+        {
+            string icon = message.StartsWith("[ERROR]") ? "console.erroricon.sml"
+                : message.StartsWith("[WARNING]") || message.StartsWith("[NOTE]") ? "console.warnicon.sml"
+                : "console.infoicon.sml";
+            return Iconed(icon, message);
+        }
+
         private void EnsureStyles()
         {
             if (_codeStyle != null)
@@ -162,6 +181,7 @@ namespace US4U67.Editor
             // Dark MonoDevelop-style background
             EditorGUI.DrawRect(new Rect(0, 0, position.width, position.height), BgWindow);
 
+            EditorGUIUtility.SetIconSize(new Vector2(16, 16));
             HandleShortcuts();
             DrawToolbar();
 
@@ -171,6 +191,7 @@ namespace US4U67.Editor
             GUILayout.EndHorizontal();
 
             DrawStatusBar();
+            EditorGUIUtility.SetIconSize(Vector2.zero);
             hasUnsavedChanges = _editorBuffer != _savedSnapshot;
         }
 
@@ -202,18 +223,18 @@ namespace US4U67.Editor
             GUILayout.FlexibleSpace();
 
             GUI.enabled = !string.IsNullOrEmpty(_activeUsPath);
-            if (GUILayout.Button("Save & Build (Ctrl+S)", EditorStyles.toolbarButton, GUILayout.Width(140)))
+            if (GUILayout.Button(Iconed("SaveActive", "Save & Build"), EditorStyles.toolbarButton, GUILayout.Width(110)))
                 SaveAndTranspile();
 
-            if (GUILayout.Button("Attach to Selected", EditorStyles.toolbarButton, GUILayout.Width(120)))
+            if (GUILayout.Button(Iconed("Toolbar Plus", "Attach to Selected"), EditorStyles.toolbarButton, GUILayout.Width(140)))
                 AttachToSelectedGameObject();
 
-            if (GUILayout.Button("Open .g.cs", EditorStyles.toolbarButton, GUILayout.Width(80)))
+            if (GUILayout.Button(Iconed("Search Icon", "Open C#"), EditorStyles.toolbarButton, GUILayout.Width(85)))
                 PingGeneratedCs();
 
             GUI.enabled = true;
 
-            if (GUILayout.Button("Refresh", EditorStyles.toolbarButton, GUILayout.Width(65)))
+            if (GUILayout.Button(Iconed("Refresh", "Refresh"), EditorStyles.toolbarButton, GUILayout.Width(80)))
                 RefreshFileList();
 
             EditorGUILayout.EndHorizontal();
@@ -291,9 +312,9 @@ namespace US4U67.Editor
 
             // Bottom tabs: Diagnostics / Generated C#
             EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
-            if (GUILayout.Button($"Diagnostics ({_diagnostics.Count})", _bottomTab == 0 ? _tabActiveStyle : _tabStyle, GUILayout.Width(130)))
+            if (GUILayout.Button(Iconed("UnityEditor.ConsoleWindow", $"Diagnostics ({_diagnostics.Count})"), _bottomTab == 0 ? _tabActiveStyle : _tabStyle, GUILayout.Width(130)))
                 _bottomTab = 0;
-            if (GUILayout.Button("Generated C# (.g.cs)", _bottomTab == 1 ? _tabActiveStyle : _tabStyle, GUILayout.Width(150)))
+            if (GUILayout.Button(Iconed("cs Script Icon", "Generated C#"), _bottomTab == 1 ? _tabActiveStyle : _tabStyle, GUILayout.Width(150)))
                 _bottomTab = 1;
             GUILayout.FlexibleSpace();
             EditorGUILayout.EndHorizontal();
@@ -308,7 +329,7 @@ namespace US4U67.Editor
                 else
                 {
                     foreach (string diag in _diagnostics)
-                        EditorGUILayout.LabelField(diag, EditorStyles.wordWrappedMiniLabel);
+                        EditorGUILayout.LabelField(DiagnosticContent(diag), EditorStyles.wordWrappedMiniLabel);
                 }
             }
             else
@@ -326,7 +347,8 @@ namespace US4U67.Editor
         {
             Rect statusRect = EditorGUILayout.BeginHorizontal(EditorStyles.toolbar, GUILayout.Height(22));
             EditorGUI.DrawRect(statusRect, BgToolbar);
-            GUILayout.Label($"  {_statusMessage}", EditorStyles.miniLabel);
+            GUILayout.Label(Iconed(_statusType == MessageType.Error ? "console.erroricon.sml" : "console.infoicon.sml", _statusMessage),
+                EditorStyles.miniLabel, GUILayout.Height(18));
             GUILayout.FlexibleSpace();
             if (!string.IsNullOrEmpty(_activeUsPath))
                 GUILayout.Label(_activeUsPath, EditorStyles.miniLabel);
