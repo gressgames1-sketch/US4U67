@@ -788,6 +788,33 @@ namespace US4U67.Editor
                 Expect("}", "Close the literal with '}'.");
             }
 
+            // UnityScript allowed "intValue += 1.5"; C# needs "intValue = (int)(intValue + (1.5f))".
+            private bool CompoundOnInt()
+            {
+                string op = Peek(1).Source;
+                if (Cur.Kind != Kind.Id || TypeOf(Cur.Source) != "int" ||
+                    (op != "+=" && op != "-=" && op != "*=" && op != "/="))
+                    return false;
+
+                Token target = Cur;
+                Next();
+                Token sign = Next();
+                int from = p;
+                Expression("", true);
+                bool floating = false;
+                for (int i = from; i < p; i++)
+                    floating |= t[i].Kind == Kind.Number && t[i].Out.EndsWith("f") && !t[i].Source.StartsWith("0x") ||
+                                TypeOf(t[i].Source) == "float" || t[i].Source == "Time";
+                if (floating && p > from)
+                {
+                    sign.Out = "=";
+                    t[from].Before = "(int)(" + target.Out + " " + op.Substring(0, 1) + " (" + t[from].Before;
+                    t[p - 1].After += "))";
+                }
+                EndStatement();
+                return true;
+            }
+
             // UnityScript converted values implicitly; C# needs it written out.
             private void Coerce(string type, int from, int to)
             {
@@ -1103,6 +1130,14 @@ namespace US4U67.Editor
 
                         int valueStart = p;
                         Expression(" , ", true);
+                        if (isField && !prefix.Contains("static"))
+                            for (int i = valueStart; i < p; i++)
+                                if (t[i - 1].Source != "." && t[i].Source != name.Source && fields.ContainsKey(t[i].Source))
+                                {
+                                    Error(t[i], "US0118", "Field '" + name.Source + "' cannot use '" + t[i].Source + "' in its initial value.",
+                                        "Assign it inside Awake() or Start() instead.");
+                                    break;
+                                }
                         Coerce(type, valueStart, p);
                         if (type == "double" || type == "decimal")
                             for (int i = valueStart; i < p; i++)
@@ -1353,6 +1388,7 @@ namespace US4U67.Editor
                     default:
                         if (!StructAssignment())
                         {
+                            if (CompoundOnInt()) return false;
                             string target = Peek(1).Source == "=" ? TypeOf(Cur.Source) : null;
                             int assigned = p + 2;
                             Expression("", true);

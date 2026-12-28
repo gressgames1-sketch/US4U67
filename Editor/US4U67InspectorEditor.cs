@@ -12,7 +12,12 @@ namespace US4U67.Editor
             string path = AssetDatabase.GetAssetPath(target);
             if (string.IsNullOrEmpty(path) || !path.EndsWith(".js", System.StringComparison.OrdinalIgnoreCase))
             {
-                base.OnInspectorGUI();
+                var other = target as TextAsset;
+                if (other != null)
+                {
+                    string text = other.text.Length > 7000 ? other.text.Substring(0, 7000) + "..." : other.text;
+                    EditorGUILayout.TextArea(text);
+                }
                 return;
             }
 

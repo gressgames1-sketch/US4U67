@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.2
+- Add icons to the Undo and Redo buttons.
+
+## 0.5.1
+- Fix int += float, mixed int/float parameters, and a confusing error for fields using fields.
+- Other text files keep their Inspector preview; the Studio lists only UnityScript files.
+- Studio has its own undo history with Undo / Redo buttons.
+
 ## 0.5.0
 - Guess types of untyped variables, parameters and return values.
 - `function get` / `function set` properties.

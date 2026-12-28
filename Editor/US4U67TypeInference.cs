@@ -134,7 +134,8 @@ namespace US4U67.Editor
                 if (type == null) return;
                 string old;
                 if (!guesses.TryGetValue(key, out old) || declaredType) guesses[key] = type;
-                else if (old == "int" && type == "float" && key.EndsWith("()")) guesses[key] = type;
+                // Parameters and return values called with 1 and 2.5 become float.
+                else if (old == "int" && type == "float" && key[0] != ':') guesses[key] = type;
             }
 
             // Type guessed for a name at the current position, or null.

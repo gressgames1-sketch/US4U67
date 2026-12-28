@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using UnityEditor;
+using UnityEditor.ShortcutManagement;
 using UnityEngine;
 using Unity.Scripting.LifecycleManagement;
 
@@ -42,6 +43,9 @@ namespace US4U67.Editor
         private string _colorSource;
         private string _colorText = "";
         private int _cursor;
+        [SerializeField] private List<string> _undo = new List<string>();
+        [SerializeField] private List<string> _redo = new List<string>();
+        private double _lastEdit;
         private int _selection;
         [SerializeField] private bool _useColors = true;
         private GUIStyle _gutterStyle;
@@ -72,7 +76,6 @@ namespace US4U67.Editor
             titleContent = new GUIContent("US4U67 Studio", US4U67AssetLifecycle.GetOrCreatePaperIcon(32));
             RefreshFileList();
 
-            Undo.undoRedoPerformed += OnUndoRedo;
             saveChangesMessage = "US4U67 Studio has unsaved changes. Save before closing?";
 
             // After a recompile, keep unsaved text.
@@ -228,6 +231,13 @@ namespace US4U67.Editor
         private void HandleShortcuts()
         {
             Event evt = Event.current;
+            if (evt != null && evt.type == EventType.KeyDown && (evt.control || evt.command) &&
+                (evt.keyCode == KeyCode.Z || evt.keyCode == KeyCode.Y))
+            {
+                if (evt.keyCode == KeyCode.Y || evt.shift) RedoText();
+                else UndoText();
+                evt.Use();
+            }
             if (evt != null && evt.type == EventType.KeyDown && (evt.control || evt.command) && evt.keyCode == KeyCode.S)
             {
                 SaveAndTranspile();
@@ -242,7 +252,7 @@ namespace US4U67.Editor
 
             Texture2D icon = US4U67AssetLifecycle.GetOrCreatePaperIcon(32);
             GUILayout.Label(icon, GUILayout.Width(18), GUILayout.Height(18));
-            GUILayout.Label("US4U67 Studio 0.5.0", _headerStyle, GUILayout.Width(140));
+            GUILayout.Label("US4U67 Studio 0.5.2", _headerStyle, GUILayout.Width(140));
 
             bool isDirty = _editorBuffer != _savedSnapshot;
             string fileLabel = string.IsNullOrEmpty(_activeUsPath)
@@ -265,6 +275,11 @@ namespace US4U67.Editor
             GUI.enabled = true;
 
             _useColors = GUILayout.Toggle(_useColors, "Colors", EditorStyles.toolbarButton, GUILayout.Width(55));
+
+            if (GUILayout.Button(Iconed("back", "Undo"), EditorStyles.toolbarButton, GUILayout.Width(65)))
+                UndoText();
+            if (GUILayout.Button(Iconed("forward", "Redo"), EditorStyles.toolbarButton, GUILayout.Width(65)))
+                RedoText();
 
             if (GUILayout.Button(Iconed("Refresh", "Refresh"), EditorStyles.toolbarButton, GUILayout.Width(80)))
                 RefreshFileList();
@@ -463,26 +478,48 @@ namespace US4U67.Editor
             return (TextEditor)GUIUtility.GetStateObject(typeof(TextEditor), GUIUtility.keyboardControl);
         }
 
-        // Records each edit in Unity's Undo, so Ctrl+Z and Ctrl+Y work.
         private void Change(string text)
         {
-            if (text.Length != _editorBuffer.Length + 1 || text.IndexOf('\n', 0) != _editorBuffer.IndexOf('\n', 0))
-                Undo.IncrementCurrentGroup();
-            Undo.RecordObject(this, "Edit Script");
+            double now = EditorApplication.timeSinceStartup;
+            // Typing without pauses counts as one step.
+            if (_undo.Count == 0 || now - _lastEdit > 0.7 || System.Math.Abs(text.Length - _editorBuffer.Length) != 1)
+                _undo.Add(_editorBuffer);
+            if (_undo.Count > 200)
+                _undo.RemoveAt(0);
+            _lastEdit = now;
+            _redo.Clear();
             _editorBuffer = text;
         }
 
-        private void OnUndoRedo()
+        private void Step(List<string> from, List<string> to)
         {
+            if (from.Count == 0)
+                return;
+
+            to.Add(_editorBuffer);
+            _editorBuffer = from[from.Count - 1];
+            from.RemoveAt(from.Count - 1);
+            _lastEdit = 0;
+
             TextEditor editor = CodeTextEditor();
             if (editor != null)
                 editor.text = _editorBuffer;
             Repaint();
         }
 
-        private void OnDisable()
+        private void UndoText() { Step(_undo, _redo); }
+        private void RedoText() { Step(_redo, _undo); }
+
+        [Shortcut("US4U67 Studio/Undo", typeof(US4U67StudioWindow), KeyCode.Z, ShortcutModifiers.Action)]
+        private static void UndoShortcut(ShortcutArguments args)
         {
-            Undo.undoRedoPerformed -= OnUndoRedo;
+            ((US4U67StudioWindow)args.context).UndoText();
+        }
+
+        [Shortcut("US4U67 Studio/Redo", typeof(US4U67StudioWindow), KeyCode.Y, ShortcutModifiers.Action)]
+        private static void RedoShortcut(ShortcutArguments args)
+        {
+            ((US4U67StudioWindow)args.context).RedoText();
         }
 
         private void DrawSuggestions()
@@ -541,6 +578,7 @@ namespace US4U67.Editor
                 string path = AssetDatabase.GUIDToAssetPath(guid);
                 if (!string.IsNullOrEmpty(path) &&
                     path.EndsWith(".js", StringComparison.OrdinalIgnoreCase) &&
+                    US4U67Transpiler.ShouldTranspile(path) &&
                     seen.Add(path))
                 {
                     _usFiles.Add(path);
@@ -557,7 +595,8 @@ namespace US4U67.Editor
             _activeUsPath = usAssetPath.Replace("\\", "/");
             _editorBuffer = File.ReadAllText(_activeUsPath, Encoding.UTF8);
             _savedSnapshot = _editorBuffer;
-            Undo.ClearUndo(this); // never undo into another file
+            _undo.Clear(); // never undo into another file
+            _redo.Clear();
             _diagnostics.Clear();
 
             string generatedPath = US4U67Transpiler.GetGeneratedCsPath(_activeUsPath);
